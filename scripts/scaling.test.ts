@@ -33,6 +33,26 @@ is("1 lb 4 oz beef", 0.5, "1/2 lb 2 oz beef");
 // Too little of a pound to say in pounds: carried into the ounces, not lost.
 is("1 lb 4 oz beef", 0.025, "1/2 oz beef");
 
+// Glued to its unit, the fraction slash web pages use, and the ways other people write a range (review S3, nit 8).
+is("1\u00BDlb beef", 2, "3 lb beef");
+is("1\u00BDlb beef", 0.5, "3/4 lb beef");
+is("\u00BDlb beef", 2, "1 lb beef");
+is("1 1\u20442 cups milk", 2, "3 cups milk");
+is("1\u20442 cup milk", 2, "1 cup milk");
+is("400g chicken", 2, "800 g chicken");
+is("3-4lb chicken", 2, "6-8 lb chicken");
+is("250ml milk", 0.5, "125 ml milk");
+is("2 or 3 cloves garlic", 2, "4-6 cloves garlic");
+is("2\u20143 cups stock", 2, "4-6 cups stock");
+is("1,5 kg potatoes", 2, "3 kg potatoes");
+is("0,5 l milk", 3, "1 1/2 l milk");
+is("\u00BC cup oil", 0.25, "1/16 cup oil");
+is("1,250 ml water", 2, "2,500 ml water");
+// Not an amount glued to a unit: left as written.
+is("2 oranges", 2, "4 oranges");
+is("2x 400g tins tomatoes", 2, "2x 400g tins tomatoes");
+is("1 400g tin tomatoes", 2, "2 400g tin tomatoes");
+
 // What already worked still does.
 is("1 1/2 cups rolled oats", 2, "3 cups rolled oats");
 is("2-3 carrots", 2, "4-6 carrots");

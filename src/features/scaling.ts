@@ -29,26 +29,32 @@ import type { Recipe, NutritionStrip } from "../types";
 const FRACTION_SIGN = "[\\u00BC-\\u00BE\\u2150-\\u215E]";
 /** "2", "1.5", "1/2" or "1 1/2". */
 const AMOUNT = "\\d+\\s+\\d+\\/\\d+|\\d+(?:\\.\\d+)?(?:\\/\\d+)?";
-const RANGE_MARK = "\\s*(?:-|\\u2013|to)\\s*";
-/** Every way an amount is written, and "1,000 g". */
-const WRITTEN = `(?:\\d+-\\d+\\/\\d+|\\d*\\s*${FRACTION_SIGN}|\\d{1,3}(?:,\\d{3})+(?![\\d,])|${AMOUNT})`;
+const RANGE_MARK = "\\s*(?:-|\\u2013|\\u2014|to|or)\\s*";
+/** Every way an amount is written, "1,000 g" and the decimal comma of "1,5 kg". */
+const WRITTEN = `(?:\\d+-\\d+\\/\\d+|\\d*\\s*${FRACTION_SIGN}|\\d{1,3}(?:,\\d{3})+(?![\\d,])|\\d+,\\d{1,2}(?![\\d,])|${AMOUNT})`;
 const LEADING = new RegExp(`^\\s*${WRITTEN}(?:${RANGE_MARK}${WRITTEN})?`);
 const FRACTION_SIGNS = new RegExp(`\\s*${FRACTION_SIGN}`, "g");
 
 /**
  * The amount a line starts with, written one way instead of several: a
- * fraction sign becomes "1/2", "1-1/2" becomes "1 1/2", and "1,000 g" loses
- * its comma. Everything after it stays as the person wrote it.
+ * fraction sign becomes "1/2", "1-1/2" becomes "1 1/2", "1,000 g" loses its
+ * comma, "1,5 kg" becomes "1.5 kg", and "400g" is parted from its unit.
+ * Everything after it stays as the person wrote it.
  */
-function plainAmount(line: string): string {
-  return line.replace(LEADING, (lead) =>
-    lead
-      .replace(FRACTION_SIGNS, (c) => ` ${c.trim().normalize("NFKD").replace("\u2044", "/")}`)
-      .replace(/(^|[^\d/.])(\d+)-(\d+)\/(\d+)/g, (all, before, whole, num, den) =>
-        Number(num) < Number(den) ? `${before}${whole} ${num}/${den}` : all,
-      )
-      .replace(/,/g, ""),
-  );
+function plainAmount(raw: string): string {
+  const line = raw.replace(/(\d)\u2044(?=\d)/g, "$1/");
+  const lead = line.match(LEADING)?.[0];
+  if (lead === undefined) return line;
+  const rest = line.slice(lead.length);
+  const glued = rest.match(/^[a-z]+/i)?.[0].toLowerCase();
+  const amount = lead
+    .replace(FRACTION_SIGNS, (c) => ` ${c.trim().normalize("NFKD").replace("\u2044", "/")}`)
+    .replace(/(^|[^\d/.])(\d+)-(\d+)\/(\d+)/g, (all, before, whole, num, den) =>
+      Number(num) < Number(den) ? `${before}${whole} ${num}/${den}` : all,
+    )
+    .replace(/,(\d{1,2})(?!\d)/g, ".$1")
+    .replace(/,/g, "");
+  return `${amount}${glued && KNOWN_UNITS.has(glued) ? " " : ""}${rest}`;
 }
 
 interface DisplayQuantity {
@@ -194,6 +200,7 @@ export function formatScaledNumber(n: number): string {
     }
   }
   if (Math.abs(frac) < 0.02) return `${whole}`;
+  if (Math.abs(n - SMALLEST_RENDERABLE) < 0.005) return "1/16";
   // Fall back to short decimal. Trim trailing zero so "0.50" → "0.5".
   return n.toFixed(2).replace(/\.?0+$/, "");
 }
@@ -206,7 +213,7 @@ export function scaleLine(raw: string, factor: number): string {
   if (factor === 1 || !Number.isFinite(factor) || factor <= 0) return raw;
   const line = plainAmount(raw);
   // "1,000 g" comes back as "2,000 g", the way it was written.
-  const grouped = /\d,\d/.test(raw.match(LEADING)?.[0] ?? "");
+  const grouped = /\d,\d{3}/.test(raw.match(LEADING)?.[0] ?? "");
   const amount = (n: number): string => {
     const text = formatScaledNumber(n);
     return grouped ? text.replace(/^\d+/, (w) => w.replace(/\B(?=(?:\d{3})+$)/g, ",")) : text;
