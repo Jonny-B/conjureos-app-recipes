@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Recipe, RecipeSource, SavedRecipe } from "./types";
 import { RecipesBrowseScreen } from "./screens/RecipesBrowseScreen";
 import { StudioScreen } from "./screens/StudioScreen";
@@ -17,6 +17,7 @@ import { TermsSheet } from "./components/TermsSheet";
 import { BlockedSheet } from "./components/BlockedSheet";
 import { Splash } from "./components/Splash";
 import { registerTermsOpener } from "./features/terms";
+import { plainError, SIGNED_OUT } from "./features/plainError";
 import { APP_VERSION } from "./version";
 
 /**
@@ -63,11 +64,12 @@ export function App() {
   // Role comes from recipes-db (derived from the minted identity token) — the
   // server is authoritative; these tabs are just the reveal (Studio for
   // chef/admin, Admin for admin). Every write re-checks the role server-side.
-  const { role, email: myEmail, loading: roleLoading, err: roleErr, banned } = useRole();
+  const { role, email: myEmail, loading: roleLoading, err: roleErr, banned, retry: retryRole } = useRole();
   // Backend diagnostics belong in the console, never on screen (ConjureOS #921).
   useEffect(() => {
     if (roleErr) console.warn("[recipes] role lookup failed:", roleErr, "host:", who);
   }, [roleErr, who]);
+  const roleWhy = useMemo(() => (roleErr ? plainError(roleErr) : null), [roleErr]);
   const tabs: { id: Tab; label: string; icon: IconName }[] = [];
   // Only worth drawing a bar when there is more than one thing in it.
   if (role === "chef" || role === "admin") {
@@ -175,6 +177,8 @@ export function App() {
               isAdmin={role === "admin"}
               mayAuthor={role === "chef" || role === "admin"}
               cooking={cooking}
+              accountError={roleWhy}
+              onAccountRetry={retryRole}
               onCatalogRetry={() =>
                 ensureCatalogLoaded(true)
                   .catch(() => {})
@@ -235,11 +239,7 @@ export function App() {
       <footer className="app-version">
         v{APP_VERSION}
         {!roleLoading &&
-          (myEmail
-            ? ` · ${myEmail} · ${role}`
-            : roleErr
-              ? " · Couldn't reach Recipes. Some features may not work."
-              : "")}
+          (myEmail ? ` · ${myEmail} · ${role}` : roleWhy === SIGNED_OUT ? " · Not signed in to ConjureOS" : "")}
       </footer>
       {cogOpen && (
         <CogSheet

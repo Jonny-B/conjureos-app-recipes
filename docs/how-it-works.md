@@ -420,5 +420,5 @@ manifest.
   is a system stack (`--font-display` is a serif stack, no web fonts); anything
   that must reach the network at runtime (the catalog, the USDA proxy, saved
   recipes) has to tolerate being unreachable, which is why the library says
-  "couldn't reach" instead of "you have no recipes", and why the nutrition strip
+  what could not be loaded and why instead of "you have no recipes", and why the nutrition strip
   is supplementary.

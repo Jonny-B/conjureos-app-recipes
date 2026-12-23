@@ -24,7 +24,8 @@ import { CHEF_NAME } from "./StudioScreen";
 import { fetchChefLatest } from "../bridge/recipesApi";
 import { buildScored, daySeed, type Scored } from "../features/recommend";
 import { Icon } from "../icons";
-import { ErrorBanner, useActionError } from "../components/ErrorBanner";
+import { ErrorBanner, LoadError, useActionError } from "../components/ErrorBanner";
+import { plainError, SIGNED_OUT } from "../features/plainError";
 import { ResumeCook } from "../components/ResumeCook";
 import { loadCookSession, type CookSession } from "../features/cookSession";
 
@@ -44,6 +45,9 @@ interface Props {
   mayAuthor?: boolean;
   /** True while the guided cook covers this screen; it re-reads when the cook closes. */
   cooking?: boolean;
+  /** Why ConjureOS or recipes-db would not say who this is, in words; null when it did. */
+  accountError?: string | null;
+  onAccountRetry?: () => void;
   /** Retry a catalog load that failed (App owns the catalog and its version). */
   onCatalogRetry?: () => Promise<unknown>;
 }
@@ -53,6 +57,9 @@ const SOURCE_TABS: { id: RecipeSource; label: string }[] = [
   { id: "mine", label: "My recipes" },
   { id: "favorites", label: "Favorites" },
 ];
+
+const CATALOG_FAILED = "The recipe catalog could not be loaded.";
+const CHECK_CONNECTION = "Check your connection and try again.";
 
 const PAGE_SIZE = 60;
 /**
@@ -68,7 +75,7 @@ function keyOf(fi: FeedRecipe): string {
   return fi.kind === "catalog" ? `c:${fi.id}` : `s:${fi.recipe.path}`;
 }
 
-export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook, catalogVersion = 0, blockVersion = 0, isAdmin = false, mayAuthor = false, cooking = false, onCatalogRetry }: Props) {
+export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook, catalogVersion = 0, blockVersion = 0, isAdmin = false, mayAuthor = false, cooking = false, accountError = null, onAccountRetry, onCatalogRetry }: Props) {
   const [saved, setSaved] = useState<SavedRecipe[]>([]);
   /**
    * A cook left running, if there is one.
@@ -100,24 +107,28 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook,
     : retryingCatalog || isCatalogLoading()
       ? "loading"
       : "failed";
-  const retryCatalog = () => {
+  const retryCatalog = async () => {
     if (!onCatalogRetry) return;
     setRetryingCatalog(true);
-    void onCatalogRetry().finally(() => setRetryingCatalog(false));
+    await onCatalogRetry().finally(() => setRetryingCatalog(false));
   };
 
   // A failed library read must not render as "you haven't saved any recipes
   // yet" — that sentence is a claim about the user's data, and getting it wrong
-  // reads exactly like data loss. Same three-state treatment PlansScreen uses.
-  const [loadFailed, setLoadFailed] = useState(false);
+  // reads exactly like data loss. So this is why it failed, or null.
+  const [loadError, setLoadError] = useState<string | null>(null);
 
+  const account = useRef({ accountError, onAccountRetry });
+  account.current = { accountError, onAccountRetry };
   const refresh = useCallback(async () => {
     const [s, f] = await Promise.all([listSavedRecipesResult(), loadFavorites()]);
     if (s.ok) {
       setSaved(s.recipes);
-      setLoadFailed(false);
+      setLoadError(null);
+      // The library answered, so whatever kept the account from answering is likely over too.
+      if (account.current.accountError) account.current.onAccountRetry?.();
     } else {
-      setLoadFailed(true);
+      setLoadError(plainError(s.error));
     }
     setFavs(f);
     setLoaded(true);
@@ -134,7 +145,7 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook,
     if (!cooking) setResumable(loadCookSession());
   }, [cooking, refresh]);
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
   // Chef Payson's newest promoted recipe (best-effort; absent if none/offline).
   const loadChefPick = useCallback(() => {
@@ -173,6 +184,7 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook,
   }, [feedItems, query, category, source, catalog]);
 
   const visible = ranked.slice(0, page * PAGE_SIZE);
+  const missing = loadError ?? accountError;
 
   /**
    * "Tonight's pick" — the library's one recommendation (see
@@ -202,14 +214,14 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook,
   const resetPaging = () => setPage(1);
 
   // ── mutations ──────────────────────────────────────────────────────
-  // All four go through `run` so a failure surfaces in the banner instead of
+  // They all go through `run` so a failure surfaces in the banner instead of
   // the console — see components/ErrorBanner. Delete is the one that hurt
   // most: the confirm dialog just sat there when the call rejected.
-  const { error: actionError, clear: clearActionError, run, runAgainable, retry } = useActionError();
+  const { error: actionError, clear: clearActionError, run, retry } = useActionError();
   // A catalog recipe with a copy in the library is cooked as that copy: counted there, and not offered for saving again.
   const twinOf = (recipe: Recipe) => ("id" in recipe ? savedTwin(saved, recipe.title) : null);
-  const onCook = (recipe: Recipe, from: SavedRecipe | null) => void runAgainable(() => startCook(recipe, from ?? twinOf(recipe)));
-  const open = (fi: FeedRecipe) => runAgainable(async () => setSelected(await withRecipeBody(fi)));
+  const onCook = (recipe: Recipe, from: SavedRecipe | null) => void run(() => startCook(recipe, from ?? twinOf(recipe)));
+  const open = (fi: FeedRecipe) => run(async () => setSelected(await withRecipeBody(fi)));
   const onToggleFavorite = (fi: FeedRecipe) =>
     run(async () => {
       if (fi.kind === "catalog") setFavs(await toggleCatalogFavorite(fi.id));
@@ -337,6 +349,16 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook,
         ))}
       </div>
 
+      {/* What did not load while there is still something to list. With nothing
+          to list, the empty state below says it. A signed-out reader of the
+          catalog is not missing anything, so All says nothing to them. */}
+      {loaded && ranked.length > 0 && missing && missing !== SIGNED_OUT && (
+        <LoadError what={!loadError ? "Your account could not be checked." : saved.length ? "Your recipes could not be read again." : "Your own recipes could not be loaded."} why={missing} onRetry={refresh} />
+      )}
+      {loaded && ranked.length > 0 && source === "all" && catalogState === "failed" && (
+        <LoadError what={CATALOG_FAILED} why={CHECK_CONNECTION} onRetry={retryCatalog} />
+      )}
+
       {/* Tonight's pick and the chef's newest come BEFORE the search row (#918):
           they are what the tab opens on, and search is how you leave them.
           Both vanish while a query is typed, so the row moves up then. */}
@@ -463,7 +485,7 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook,
       {!loaded ? (
         <div className="center-spinner"><div className="spinner" /></div>
       ) : ranked.length === 0 ? (
-        <EmptyState source={source} hasQuery={!!query || (source === "all" && category !== "all")} onAdd={() => setMode("write")} failed={loadFailed} onRetry={() => { setLoaded(false); void refresh(); }} catalogRetry={retryCatalog} catalogState={catalogState} />
+        <EmptyState source={source} hasQuery={!!query || (source === "all" && category !== "all")} onAdd={() => setMode("write")} loadError={saved.length ? null : loadError} onRetry={() => { setLoaded(false); void refresh(); }} catalogRetry={() => void retryCatalog()} catalogState={catalogState} />
       ) : (
         <>
           <div className="browse-list">
@@ -545,15 +567,25 @@ function matchesQuery(fi: FeedRecipe, q: string): boolean {
   return false;
 }
 
-function EmptyState({ source, hasQuery, onAdd, failed, onRetry, catalogRetry, catalogState }: { source: RecipeSource; hasQuery: boolean; onAdd: () => void; failed: boolean; onRetry: () => void; catalogRetry: () => void; catalogState: "ok" | "loading" | "failed" }) {
+function EmptyState({ source, hasQuery, onAdd, loadError, onRetry, catalogRetry, catalogState }: { source: RecipeSource; hasQuery: boolean; onAdd: () => void; loadError: string | null; onRetry: () => void; catalogRetry: () => void; catalogState: "ok" | "loading" | "failed" }) {
   if (source === "all" && catalogState === "loading")
     return <div className="center-spinner"><div className="spinner" /></div>;
   if (source === "all" && catalogState === "failed")
     return (
       <div className="empty-state">
         <Icon name="bowl-food" className="empty-icon" />
-        <div>Couldn&apos;t load the recipe catalog. This is a connection problem — nothing is missing.</div>
+        <div>{CATALOG_FAILED} {CHECK_CONNECTION}</div>
         <button className="btn" onClick={catalogRetry}>Try again</button>
+      </div>
+    );
+  if (source !== "all" && loadError)
+    return (
+      <div className="empty-state">
+        <Icon name={source === "mine" ? "bowl-food" : "heart"} className="empty-icon" />
+        <div>
+          Your {source === "mine" ? "recipes" : "favorites"} could not be loaded. {loadError}
+        </div>
+        <button className="btn" onClick={onRetry}>Try again</button>
       </div>
     );
   if (hasQuery)
@@ -571,14 +603,7 @@ function EmptyState({ source, hasQuery, onAdd, failed, onRetry, catalogRetry, ca
       </div>
     );
   if (source === "mine")
-    return failed ? (
-      <div className="empty-state">
-        <Icon name="bowl-food" className="empty-icon" />
-        <div>Couldn&apos;t load your recipes. They&apos;re still saved — this is a
-          connection problem, not a missing library.</div>
-        <button className="btn" onClick={onRetry}>Try again</button>
-      </div>
-    ) : (
+    return (
       <div className="empty-state">
         <Icon name="bowl-food" className="empty-icon" />
         <div>You haven't saved any recipes yet. Save one from All, or add your own.</div>

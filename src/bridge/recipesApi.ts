@@ -16,8 +16,9 @@
  */
 import type { CatalogRecipe, Difficulty, NutritionStrip, Recipe, SavedRecipe } from "../types";
 import { ensureTermsAccepted, registerTermsLookup } from "../features/terms";
-import { blockErrorLine, refusalFrom, reportErrorLine } from "../features/refusal";
+import { blockErrorLine, refusalFrom, reportErrorLine, serverErrorCode } from "../features/refusal";
 import type { ReportCategory } from "../features/report";
+import { getWhoami } from "./whoami";
 
 /** Dev project recipes-db, used when the host has not injected a URL (conj-pack dev). */
 const DEV_RECIPES_URL = "https://mqpvjlsywrptefgwuztn.supabase.co/functions/v1/recipes-db";
@@ -360,18 +361,8 @@ export async function fetchShared(shareToken: string): Promise<CatalogRecipe | n
 
 // ── per-user ops (remote action, minted identity token) ─────────────────
 
-async function invoke(action: string, params: Record<string, unknown> = {}): Promise<{ recipes?: DbRecipe[]; recipe?: DbRecipe }> {
-  const actions = cjs().actions;
-  if (!actions?.invoke) throw new Error("Recipes backend is unavailable (open this inside ConjureOS).");
-  try {
-    return (await actions.invoke(APP_PATH, REMOTE_ACTION, { action, ...params })) as {
-      recipes?: DbRecipe[];
-      recipe?: DbRecipe;
-    };
-  } catch (e) {
-    // A 422 from the content filter becomes a RecipeRefusal that names its field.
-    throw refusalFrom(e) ?? e;
-  }
+function invoke(action: string, params?: Record<string, unknown>): Promise<{ recipes?: DbRecipe[]; recipe?: DbRecipe }> {
+  return invokeRaw(action, params);
 }
 
 export async function listMine(): Promise<SavedRecipe[]> {
@@ -568,7 +559,7 @@ async function sendReport(action: string, recipeId: string, category: ReportCate
   try {
     await invokeRaw(action, { recipeId, category, ...(details?.trim() ? { details: details.trim() } : {}) });
   } catch (e) {
-    throw new Error(reportErrorLine(e));
+    throw serverErrorCode(e) ? new Error(reportErrorLine(e)) : e;
   }
 }
 
@@ -577,7 +568,7 @@ export async function blockAuthor(recipeId: string): Promise<void> {
   try {
     await invokeRaw("blockAuthor", { recipeId });
   } catch (e) {
-    throw new Error(blockErrorLine(e));
+    throw serverErrorCode(e) ? new Error(blockErrorLine(e)) : e;
   }
 }
 
@@ -585,7 +576,7 @@ export async function unblockAuthor(userId: string): Promise<void> {
   try {
     await invokeRaw("unblockAuthor", { userId });
   } catch (e) {
-    throw new Error(blockErrorLine(e));
+    throw serverErrorCode(e) ? new Error(blockErrorLine(e)) : e;
   }
 }
 
@@ -663,13 +654,16 @@ export interface AppUser {
   banReason?: string | null;
 }
 
-/** Generic remote-action call for endpoints that don't return recipe shapes. */
+/** The one call to the "recipesDb" remote action. */
 async function invokeRaw<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
   const actions = cjs().actions;
   if (!actions?.invoke) throw new Error("Recipes backend is unavailable (open this inside ConjureOS).");
   try {
     return (await actions.invoke(APP_PATH, REMOTE_ACTION, { action, ...params })) as T;
   } catch (e) {
+    // ConjureOS says "Sign in" offline too, so plainError has to know whether somebody is.
+    if (isSignedOutError(e instanceof Error ? e.message : String(e))) await getWhoami();
+    // A 422 from the content filter becomes a RecipeRefusal that names its field.
     throw refusalFrom(e) ?? e;
   }
 }

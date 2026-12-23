@@ -34,7 +34,7 @@ export async function saveRecipe(recipe: Recipe & { category?: string }): Promis
  * No backend at all (standalone conj-pack dev, where there is no actions
  * bridge) IS a genuine empty: there is no library to fail to read.
  */
-export type SavedListing = { ok: true; recipes: SavedRecipe[] } | { ok: false };
+export type SavedListing = { ok: true; recipes: SavedRecipe[] } | { ok: false; error: unknown };
 
 /**
  * At most one legacy import per app load, however many times we list.
@@ -61,8 +61,8 @@ export async function listSavedRecipesResult(): Promise<SavedListing> {
     legacyImport ??= migrateLegacyRecipes().catch(() => {});
     await legacyImport;
     return { ok: true, recipes: await api.listMine() };
-  } catch {
-    return { ok: false };
+  } catch (error) {
+    return { ok: false, error };
   }
 }
 

@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { Icon } from "../icons";
 import { plainError } from "../features/plainError";
 
@@ -25,36 +25,49 @@ export function useActionError(): {
   clear: () => void;
   /** Run a mutation; on failure surface the message instead of swallowing it. */
   run: (fn: () => Promise<unknown>) => Promise<void>;
-  /** The same for something worth offering again, such as opening a recipe. */
-  runAgainable: (fn: () => Promise<unknown>) => Promise<void>;
-  /** Does it over; null when what failed is not offered again. */
-  retry: (() => void) | null;
+  /** Does what failed over. */
+  retry: () => void;
 } {
   const [error, setError] = useState<string | null>(null);
-  const [failed, setFailed] = useState<{ fn: () => Promise<unknown> } | null>(null);
+  const failed = useRef<() => Promise<unknown>>();
   const clear = useCallback(() => setError(null), []);
   const run = useCallback(async (fn: () => Promise<unknown>) => {
     setError(null);
-    setFailed(null);
     try {
       await fn();
     } catch (e) {
+      failed.current = fn;
       setError(errText(e));
     }
   }, []);
-  const runAgainable = useCallback(
-    (fn: () => Promise<unknown>) =>
-      run(async () => {
-        try {
-          await fn();
-        } catch (e) {
-          setFailed({ fn });
-          throw e;
-        }
-      }),
-    [run],
+  const retry = useCallback(() => {
+    if (failed.current) void run(failed.current);
+  }, [run]);
+  return { error, clear, run, retry };
+}
+
+/** A load that failed: what is missing, why, and Try again. Stays until it works. */
+export function LoadError({ what, why, onRetry }: { what: string; why: string; onRetry: () => Promise<unknown> }) {
+  const [trying, setTrying] = useState(false);
+  return (
+    <div className="status-banner error load-error" role="alert">
+      <Icon name="triangle-exclamation" />
+      <span>
+        {what} {why}
+      </span>
+      <button
+        className="btn ghost"
+        type="button"
+        disabled={trying}
+        onClick={() => {
+          setTrying(true);
+          void onRetry().finally(() => setTrying(false));
+        }}
+      >
+        {trying ? "Trying…" : "Try again"}
+      </button>
+    </div>
   );
-  return { error, clear, run, runAgainable, retry: failed ? () => void runAgainable(failed.fn) : null };
 }
 
 export function ErrorBanner({
@@ -64,7 +77,7 @@ export function ErrorBanner({
 }: {
   error: string | null;
   onDismiss?: () => void;
-  onRetry?: (() => void) | null;
+  onRetry?: () => void;
 }) {
   if (!error) return null;
   return (

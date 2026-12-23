@@ -1252,6 +1252,8 @@ select {
   font-size: var(--t-lg);
 }
 
+.empty-state .btn { margin-top: 14px; }
+
 .empty-icon {
   display: block;
   width: 48px;
@@ -1288,15 +1290,19 @@ select {
 }
 
 /* Said about a tap that may be a hundred rows down, so it stays in sight. */
-.action-error {
+.status-banner.action-error {
   position: sticky;
   top: 0;
   z-index: 3;
   margin-bottom: 8px;
   background: color-mix(in srgb, var(--cui-error) 9%, var(--bg-0));
 }
-.action-error > span { flex: 1; }
-.action-error .btn { flex: 0 0 auto; }
+/* On a phone the buttons drop below the words. */
+.action-error, .load-error { flex-wrap: wrap; }
+.action-error > span, .load-error > span { flex: 1 1 220px; }
+.action-error .btn, .load-error .btn { flex: 0 0 auto; }
+.action-error .link-btn { min-width: 44px; min-height: 44px; margin-block: -10px; }
+.load-error { margin-bottom: 16px; }
 
 /* A question, not a failure — same shape as .error, warmer, and it wraps so
    the two buttons drop below the sentence on a phone. */

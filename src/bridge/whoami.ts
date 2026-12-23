@@ -23,18 +23,24 @@ declare global {
   }
 }
 
-const whoamiFn = () => window.__conjureos?.auth?.whoami;
+const whoamiFn = () => (typeof window === "undefined" ? undefined : window.__conjureos?.auth?.whoami);
 
 /** True when the real host auth bridge is present (we're inside ConjureOS). */
 export function isAuthBridgeAvailable(): boolean {
   return typeof whoamiFn() === "function";
 }
 
+let signedIn = false;
+/** Whether ConjureOS last said somebody is signed in. */
+export const isSignedIn = (): boolean => signedIn;
+
 export async function getWhoami(): Promise<Whoami> {
   const fn = whoamiFn();
   if (fn) {
     try {
-      return await fn();
+      const who = await fn();
+      signedIn = who.signedIn;
+      return who;
     } catch {
       return { signedIn: false };
     }

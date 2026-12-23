@@ -10,7 +10,7 @@ import {
 import { scaleRecipe } from "../features/scaling";
 import { RECIPE_LIMITS } from "../features/recipeLimits";
 import { Icon } from "../icons";
-import { plainError } from "../features/plainError";
+import { ErrorBanner, useActionError } from "../components/ErrorBanner";
 
 interface Props {
   recipes: Recipe[];
@@ -46,7 +46,7 @@ function toCard(result: NutritionResult): CardNutrition {
 export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
   const [savedRows, setSavedRows] = useState<Map<number, SavedRecipe>>(new Map());
   const [savingIdx, setSavingIdx] = useState<number | null>(null);
-  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const { error: saveErr, clear: clearSaveErr, run, retry } = useActionError();
   const [nutrition, setNutrition] = useState<CardNutrition[]>(
     () => recipes.map(() => ({ kind: "pending" as const })),
   );
@@ -148,23 +148,21 @@ export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
     }
   };
 
-  const onSave = async (idx: number) => {
-    setSavingIdx(idx);
-    setSaveErr(null);
-    try {
-      const cardState = nutrition[idx];
-      const strip = stripOf(cardState);
-      const saved = await saveRecipe(toPersisted(idx, strip));
-      setSavedRows((prev) => new Map(prev).set(idx, saved));
-      // A card that is still PENDING has an answer coming; one that is
-      // rate-limited or empty does not, and must not delay or block the save.
-      if (!strip && cardState?.kind === "pending") void backfillNutrition(idx, saved);
-    } catch (err) {
-      setSaveErr(plainError(err));
-    } finally {
-      setSavingIdx(null);
-    }
-  };
+  const onSave = (idx: number) =>
+    run(async () => {
+      setSavingIdx(idx);
+      try {
+        const cardState = nutrition[idx];
+        const strip = stripOf(cardState);
+        const saved = await saveRecipe(toPersisted(idx, strip));
+        setSavedRows((prev) => new Map(prev).set(idx, saved));
+        // A card that is still PENDING has an answer coming; one that is
+        // rate-limited or empty does not, and must not delay or block the save.
+        if (!strip && cardState?.kind === "pending") void backfillNutrition(idx, saved);
+      } finally {
+        setSavingIdx(null);
+      }
+    });
 
   const adjustServings = (idx: number, delta: number) => {
     const recipe = recipes[idx]!;
@@ -194,12 +192,7 @@ export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
         </div>
       </div>
 
-      {saveErr && (
-        <div className="status-banner error">
-          <Icon name="wand" />
-          <span>{saveErr}</span>
-        </div>
-      )}
+      <ErrorBanner error={saveErr} onDismiss={clearSaveErr} onRetry={retry} />
 
       {anyRateLimited && !bannerDismissed && (
         <RateLimitBanner onDismiss={() => setBannerDismissed(true)} />
@@ -222,7 +215,7 @@ export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
               anySaving={savingIdx !== null}
               onServingsChange={(delta) => adjustServings(i, delta)}
               onResetScale={() => resetScale(i)}
-              onSave={() => onSave(i)}
+              onSave={() => void onSave(i)}
               onCook={onCook ? () => onCook(scaled, savedRows.get(i) ?? null) : undefined}
             />
           );

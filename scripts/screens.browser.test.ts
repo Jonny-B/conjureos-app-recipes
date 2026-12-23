@@ -3,7 +3,7 @@
  * What each check guards is in its own name; the pretend ConjureOS and
  * recipes-db are in browserHarness.ts.
  */
-import { FakeServer, launch, open, openParked, png } from "./browserHarness";
+import { FakeServer, kernelError, launch, open, openParked, png } from "./browserHarness";
 
 let pass = 0;
 const failed: string[] = [];
@@ -119,6 +119,84 @@ async function tickSteps(page: any): Promise<void> {
   for (const step of await page.locator(".step-row").all()) await step.click();
 }
 
+const DOWN = new Error("Failed to fetch");
+const NOT_ALLOWED = kernelError(
+  "ACTION_BLOCKED",
+  `You chose "Don't allow" for sending who you are to https://recipes.test. To change that, open Settings, Apps, App permissions.`,
+);
+const WHY = `You chose "Don't allow" when ConjureOS asked if Recipes may know who you are. To change that, open Settings, Apps, App permissions.`;
+
+await flow("after Don't allow", async () => {
+  const server = withCatalog();
+  server.row({ title: "My Stew", owner: "me", favorite: true });
+  server.refused = NOT_ALLOWED;
+  const page = await open(browser, server);
+  const said = () => page.getByText(WHY, { exact: false }).first();
+  await said().waitFor();
+  ok((await page.locator("body").innerText()).split(WHY).length === 2, "L14 All says why the person's own recipes are missing, once");
+  for (const [tab, wrong] of [["My recipes", "You haven't saved"], ["Favorites", "No favorites yet"]] as const) {
+    await page.getByRole("tab", { name: tab }).click();
+    ok(await said().isVisible(), `L14 ${tab} says why`);
+    ok((await page.getByText(wrong).count()) === 0 && (await button(page, "Try again").isVisible()), `L14 ${tab} does not say there are none, and has Try again`);
+  }
+
+  // A tap that failed: save a catalog recipe, then let it through.
+  await page.getByRole("tab", { name: "All" }).click();
+  await page.locator(".browse-list").getByText("Bean Soup").click();
+  await button(page, "More actions").click();
+  await button(page, "Save to my recipes").click();
+  await page.locator(".action-error").getByText(WHY).waitFor();
+  const dismiss = await button(page, "Dismiss").boundingBox();
+  ok(dismiss.height >= 44 && dismiss.width >= 44, "nit 6 Dismiss is big enough to hit", dismiss);
+  ok(!/, 0\.|\/ 0\./.test(await page.locator(".action-error").evaluate((e: Element) => getComputedStyle(e).backgroundColor)), "S2 nothing shows through the message");
+  server.refused = null;
+  await button(page, "Try again").click();
+  await page.locator(".action-error").waitFor({ state: "detached" });
+  ok(server.rows.some((r) => r.owner === "me" && r.title === "Bean Soup"), "L14 Try again saves it");
+  await button(page, "Back").click();
+  await page.getByText("My Stew").first().waitFor();
+  ok((await said().count()) === 0, "L14 and once it goes through, the reason is gone from the list");
+  await page.context().close();
+});
+
+await flow("offline, or signed out", async () => {
+  for (const [signedIn, words] of [
+    [true, "Could not reach Recipes. Check your connection and try again."],
+    [false, "You are not signed in to ConjureOS. Sign in, then try again."],
+  ] as const) {
+    const server = withCatalog();
+    server.signedIn = signedIn;
+    server.refused = kernelError("REQUIRES_AUTH", "Sign in to use this feature - it talks to the app's backend on your behalf.");
+    const page = await open(browser, server);
+    await page.locator(".browse-list").getByText("Bean Soup").click();
+    await button(page, "More actions").click();
+    await button(page, "Save to my recipes").click();
+    ok(await page.locator(".action-error").getByText(words).waitFor().then(() => true, () => false), `L23 ${signedIn ? "signed in and offline" : "signed out"} is told so`);
+    await page.context().close();
+  }
+});
+
+await flow("a chef's and an admin's lists that do not load", async () => {
+  const server = new FakeServer();
+  server.role = "admin";
+  for (const a of ["chefFeed", "adminListUsers", "adminListRecipes", "listBlocked"]) server.failing.set(a, DOWN);
+  const page = await open(browser, server);
+  await button(page, "Studio").click();
+  await button(page, "Try again").waitFor();
+  ok((await page.getByText("No recipes published yet").count()) === 0, "L14 Studio does not say there are none");
+  await button(page, "Admin").click();
+  await button(page, "Try again").waitFor();
+  ok((await page.locator(".admin-screen .spinner").count()) === 0, "L14 Admin does not wait for ever");
+  server.failing.clear();
+  await button(page, "Try again").click();
+  await button(page, "Try again").waitFor({ state: "detached" });
+  server.failing.set("listBlocked", DOWN);
+  await button(page, "Settings").click();
+  await button(page, /Blocked authors/).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Try again" }).waitFor();
+  await page.context().close();
+});
+
 await flow("cooking a recipe that is already saved", async () => {
   const server = withCatalog();
   let page = await open(browser, server);
@@ -186,7 +264,6 @@ function holdAi(server: FakeServer): () => void {
   return go;
 }
 const count = (server: FakeServer, action: string) => server.log.filter((c) => c.action === action).length;
-const DOWN = new Error("Failed to fetch");
 
 await flow("a photo made around a save", async () => {
   const server = new FakeServer();

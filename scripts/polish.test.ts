@@ -53,6 +53,16 @@ ok(/^Recipes may send photos/.test(plainError(new Error("ai_consent_late: Recipe
 for (const m of ["actions.invoke timeout", "ai.complete timeout", "timed out"]) {
   ok(plainError(new Error(m)) === "That took too long. Try again.", `"${m}" is not shown as it is`);
 }
+// Bug hunt D8 L14: what ConjureOS says about who you are, without the address, and with its own way to the switch.
+const chose = (where: string) => plainError(new Error(`You chose "Don't allow" for sending who you are to https://x.supabase.co. To change that, open ${where}.`));
+const asked = `You chose "Don't allow" when ConjureOS asked if Recipes may know who you are. To change that, open `;
+ok(chose("Settings, Apps, App permissions") === `${asked}Settings, Apps, App permissions.`, "a Don't allow says where to change it");
+ok(chose("Settings, App permissions") === `${asked}Settings, App permissions.`, "the phone's own way there is kept");
+ok(plainError(new Error("You blocked sending your identity to https://x.supabase.co.")) === `${asked}Settings, Apps, App permissions.`, "an older ConjureOS says the same");
+ok(
+  /nobody answered/.test(plainError(new Error("Sending who you are to https://x.supabase.co wasn't allowed: the question wasn't answered. It is asked again next time."))),
+  "a question left unanswered is not called a no",
+);
 console.warn = warn;
 ok(plainError(new Error("Note: this has no title.")) === "Note: this has no title.", "an ordinary sentence with a colon is left alone");
 ok(plainError(new Error("Give the recipe a title first.")) === "Give the recipe a title first.", "plain sentence passes through");

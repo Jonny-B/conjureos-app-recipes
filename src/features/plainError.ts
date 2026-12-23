@@ -1,3 +1,4 @@
+import { isSignedIn } from "../bridge/whoami";
 import { serverErrorCode } from "./refusal";
 
 /**
@@ -13,6 +14,7 @@ const BY_CODE: Record<string, string> = {
   banned: "Your access to Recipes has been removed.",
   image_quota_exceeded: PHOTO_LIMIT,
   terms_required: "Accept the Recipes terms first, then try again.",
+  not_your_upload: "This recipe's photo was changed on another screen. Open the recipe again, then try once more.",
   not_found: "That recipe is not available any more.",
   rate_limited: "That was too many tries in a short time. Try again in a minute.",
   too_many_reports: "You have sent a lot of reports in a short time. Try again later.",
@@ -20,10 +22,31 @@ const BY_CODE: Record<string, string> = {
 };
 
 const GENERIC = "Something went wrong. Try again.";
+const UNREACHABLE = "Could not reach Recipes. Check your connection and try again.";
+export const SIGNED_OUT = "You are not signed in to ConjureOS. Sign in, then try again.";
+
+/**
+ * What ConjureOS says when it will not tell recipes-db who the person is, in
+ * this app's words (ConjureOS's name the server's address). Null for anything else.
+ */
+function identityError(raw: string): string | null {
+  if (/^You (chose "Don't allow" for|blocked) sending/.test(raw)) {
+    const where = /open (Settings.*?)\.?$/.exec(raw)?.[1] ?? "Settings, Apps, App permissions";
+    return `You chose "Don't allow" when ConjureOS asked if Recipes may know who you are. To change that, open ${where}.`;
+  }
+  if (/^Sending who you are to .* wasn't allowed/.test(raw)) {
+    return "ConjureOS asked if Recipes may know who you are, and nobody answered. Try again and it asks once more.";
+  }
+  // Offline it cannot make the pass it sends, and says the same as to somebody signed out.
+  if (/^Sign in to use this feature/.test(raw)) return isSignedIn() ? UNREACHABLE : SIGNED_OUT;
+  return null;
+}
 
 export function plainError(e: unknown): string {
   // The kernel puts a code in front of some of its sentences ("ai_consent_denied: ...").
   const raw = (e instanceof Error ? e.message : String(e ?? "")).replace(/^[a-z]+(?:_[a-z]+)+:\s+/, "");
+  const identity = identityError(raw);
+  if (identity) return identity;
   const code = serverErrorCode(e);
   const looksRaw = /HTTP\s*\d{3}|Remote action failed|[{}]|"error"|^TypeError|Failed to fetch|NetworkError|unknown_action|^timed out$|^[\w.]+ timeout$/i.test(raw);
   if (!looksRaw && raw.trim()) return raw;
@@ -33,7 +56,7 @@ export function plainError(e: unknown): string {
     /* no console */
   }
   if (code && BY_CODE[code]) return BY_CODE[code]!;
-  if (/Failed to fetch|NetworkError/i.test(raw)) return "Could not reach Recipes. Check your connection and try again.";
+  if (/Failed to fetch|NetworkError/i.test(raw)) return UNREACHABLE;
   if (/time(?:d )?out$/i.test(raw)) return "That took too long. Try again.";
   const status = /HTTP\s*(\d{3})/i.exec(raw)?.[1];
   if (status === "401") return "Sign in to ConjureOS to do that.";

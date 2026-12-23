@@ -113,6 +113,9 @@ export class FakeServer {
   room = true;
   /** Accounts that have opened Recipes, newest first; test accounts are left out of what an admin sees. */
   users: { userId: string; test?: boolean }[] = [];
+  signedIn = true;
+  /** ConjureOS's own answer to every action, when it lets none of them out. */
+  refused: Error | null = null;
   /** Actions that fail, by name, with the error to throw. */
   failing = new Map<string, Error>();
   /** The AI waits for this before it answers. */
@@ -158,7 +161,7 @@ export class FakeServer {
     if (name !== "recipesDb") throw new Error(`no such action ${name}`);
     const action = String(params.action);
     this.log.push({ action, params });
-    const bad = this.failing.get(action);
+    const bad = this.refused ?? this.failing.get(action);
     if (bad) throw bad;
     const gated = ["add", "update", "chefUpsert", "uploadImage"];
     if (gated.includes(action) && !this.terms) throw refusal(403, "terms_required");
@@ -282,7 +285,7 @@ const PAGE = `
   };
   window.__conjureos = {
     env: { recipesApiUrl: "${API}" },
-    auth: { whoami: async () => ({ signedIn: true, email: "me@test" }) },
+    auth: { whoami: () => call("whoami") },
     actions: {
       invoke: (path, name, params) => call("invoke", name, params),
       register: async (handlers) => { window.__handlers = handlers; },
@@ -330,6 +333,7 @@ async function context(browser: Any, server: FakeServer, { width = 390, height =
   });
   await context.exposeBinding("__host", async (_: unknown, op: string, args: Any[]) => {
     try {
+      if (op === "whoami") return { value: { signedIn: server.signedIn } };
       if (op === "invoke") return { value: await server.invoke(args[0], args[1]) };
       server.aiCalls.push(args[0]);
       await server.aiGate;

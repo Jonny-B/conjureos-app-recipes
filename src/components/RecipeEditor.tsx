@@ -3,6 +3,7 @@ import type { Recipe, SavedRecipe } from "../types";
 import { reviewRecipe } from "../features/customRecipe";
 import { saveRecipe } from "../features/storage";
 import { PHOTO_MOVED, publishChefRecipe, recipeIdFromPath, updateRecipe } from "../bridge/recipesApi";
+import { ErrorBanner } from "./ErrorBanner";
 import { ImagePicker } from "./ImagePicker";
 import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
 import { Icon } from "../icons";
@@ -82,6 +83,8 @@ export function RecipeEditor({
   const [savedId, setSavedId] = useState(editId);
   const [busy, setBusy] = useState<null | "tidying" | "saving">(null);
   const [error, setError] = useState<string | null>(null);
+  /** What the error is about, to try it again. */
+  const [failed, setFailed] = useState<"save" | "tidy" | null>(null);
   const [saved, setSaved] = useState(false);
   // It was saved from this card, so a change since then has to be saved again.
   const [savedOnce, setSavedOnce] = useState(false);
@@ -102,6 +105,7 @@ export function RecipeEditor({
 
   const tidy = async () => {
     setError(null);
+    setFailed(null);
     setBusy("tidying");
     try {
       const cleaned = await reviewRecipe(withoutBlanks(recipe));
@@ -110,6 +114,7 @@ export function RecipeEditor({
       setSaved(false);
     } catch (e) {
       setError(plainError(e));
+      setFailed("tidy");
     } finally {
       setBusy(null);
     }
@@ -122,6 +127,7 @@ export function RecipeEditor({
 
   const save = async () => {
     setError(null);
+    setFailed(null);
     setRefusal(null);
     setBusy("saving");
     try {
@@ -155,6 +161,7 @@ export function RecipeEditor({
         if (!SLOT_FIELDS.has(r.field)) setError(r.line);
       } else {
         setError(plainError(e));
+        setFailed("save");
       }
     } finally {
       setBusy(null);
@@ -163,12 +170,7 @@ export function RecipeEditor({
 
   return (
     <>
-      {error && (
-        <div className="status-banner error">
-          <Icon name="triangle-exclamation" />
-          <span>{error}</span>
-        </div>
-      )}
+      <ErrorBanner error={error} onDismiss={() => setError(null)} onRetry={failed ? () => void (failed === "save" ? save() : tidy()) : undefined} />
       <EditablePreview
         recipe={recipe}
         dirty={dirty}

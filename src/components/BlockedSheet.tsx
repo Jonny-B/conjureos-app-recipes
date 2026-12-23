@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { listBlocked, unblockAuthor, type BlockedAuthor } from "../bridge/recipesApi";
 import { clearHiddenRecipes } from "../features/blockedAuthors";
 import { useSheetDialog } from "../hooks/useSheetDialog";
 import { plainError } from "../features/plainError";
+import { LoadError } from "./ErrorBanner";
 
 /** Settings: the authors you blocked, each with Unblock. */
 export function BlockedSheet({ onClose, onChanged }: { onClose: () => void; onChanged?: () => void }) {
@@ -11,20 +12,17 @@ export function BlockedSheet({ onClose, onChanged }: { onClose: () => void; onCh
   const [busyId, setBusyId] = useState<string | null>(null);
   const dialog = useSheetDialog<HTMLDivElement>(onClose);
 
-  useEffect(() => {
-    let live = true;
-    listBlocked()
-      .then((l) => live && setList(l))
-      .catch(() => {
-        if (live) {
-          setList([]);
-          setError("Your blocked authors could not be loaded. Try again later.");
-        }
-      });
-    return () => {
-      live = false;
-    };
+  const load = useCallback(async () => {
+    try {
+      setList(await listBlocked());
+      setError(null);
+    } catch (e) {
+      setError(plainError(e));
+    }
   }, []);
+  useEffect(() => {
+    void load();
+  }, [load]);
 
   const unblock = async (id: string) => {
     setBusyId(id);
@@ -56,12 +54,14 @@ export function BlockedSheet({ onClose, onChanged }: { onClose: () => void; onCh
         <h3 id="blocked-title" className="terms-title">
           Blocked authors
         </h3>
-        {list === null ? (
+        {list === null && error ? (
+          <LoadError what="Your blocked authors could not be loaded." why={error} onRetry={load} />
+        ) : list === null ? (
           <div className="center-spinner">
             <div className="spinner" />
           </div>
         ) : list.length === 0 ? (
-          <p className="report-note">{error ?? "You have not blocked anyone."}</p>
+          <p className="report-note">You have not blocked anyone.</p>
         ) : (
           <ul className="blocked-list">
             {list.map((b) => (

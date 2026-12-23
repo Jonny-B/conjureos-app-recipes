@@ -252,11 +252,9 @@ function asSlug(v: unknown): string {
  * length and the lenient loaders it warns about are the ones these handlers
  * were calling. Failing loudly is the only honest answer across a bridge.
  */
-const UNAVAILABLE = "Your recipe library isn't reachable right now — nothing was read. Try again in a moment.";
-
 async function requireLibrary(): Promise<SavedRecipe[]> {
   const r = await listSavedRecipesResult();
-  if (!r.ok) throw new Error(UNAVAILABLE);
+  if (!r.ok) throw new Error(`Your recipes could not be read. ${plainError(r.error)}`);
   return r.recipes;
 }
 
@@ -692,8 +690,8 @@ async function getSharedRecipe(rawParams?: unknown): Promise<{ recipe: Record<st
   let r: CatalogRecipe | null;
   try {
     r = await api.fetchShared(token);
-  } catch {
-    throw new Error("Shared recipes aren't reachable right now — try again in a moment.");
+  } catch (e) {
+    throw new Error(`The shared recipe could not be read. ${plainError(e)}`);
   }
   return { recipe: r ? projectCatalog(r) : null };
 }
@@ -705,8 +703,8 @@ async function listChefPicks(rawParams?: unknown): Promise<{ recipes: Record<str
   let picks: CatalogRecipe[];
   try {
     picks = await api.fetchChefLatest(limit);
-  } catch {
-    throw new Error("Chef picks aren't reachable right now — try again in a moment.");
+  } catch (e) {
+    throw new Error(`Chef picks could not be read. ${plainError(e)}`);
   }
   return {
     recipes: picks.map((r) => ({

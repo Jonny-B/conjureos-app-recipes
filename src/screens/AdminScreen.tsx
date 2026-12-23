@@ -15,6 +15,7 @@ import {
   type ModRecipe,
   type Purged,
 } from "../bridge/recipesApi";
+import { ErrorBanner, LoadError, useActionError } from "../components/ErrorBanner";
 import { Dropdown, type DropdownOption } from "../components/Dropdown";
 import { UnsavedPhoto, costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
 import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
@@ -92,7 +93,8 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
   const [users, setUsers] = useState<AppUser[] | null>(null);
   const [total, setTotal] = useState(0);
   const [next, setNext] = useState<number | null>(null); // where the next page starts
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { error, clear, run: attempt, retry } = useActionError();
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // userId mid-update
   const [open, setOpen] = useState<string | null>(null); // userId whose manage panel is open
@@ -107,9 +109,9 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
       setUsers((prev) => (offset === 0 || !prev ? r.users : [...prev, ...r.users.filter((u) => !prev.some((p) => p.userId === u.userId))]));
       setTotal(r.total);
       setNext(r.nextOffset);
-      setError(null);
+      setLoadError(null);
     } catch (e) {
-      if (mine === seq.current) setError(plainError(e));
+      if (mine === seq.current) setLoadError(plainError(e));
     }
   }, []);
 
@@ -131,18 +133,16 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
    */
   const [confirmRole, setConfirmRole] = useState<{ userId: string; role: AppRole } | null>(null);
 
-  const run = async (u: AppUser, fn: () => Promise<void>) => {
-    setBusy(u.userId);
-    setError(null);
-    setNotice(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(plainError(e));
-    } finally {
-      setBusy(null);
-    }
-  };
+  const run = (u: AppUser, fn: () => Promise<void>) =>
+    attempt(async () => {
+      setBusy(u.userId);
+      setNotice(null);
+      try {
+        await fn();
+      } finally {
+        setBusy(null);
+      }
+    });
 
   const changeRole = (u: AppUser, role: AppRole, confirmed = false) => {
     if (role === u.role) return;
@@ -175,12 +175,8 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
         />
       </div>
 
-      {error && (
-        <div className="status-banner error">
-          <Icon name="triangle-exclamation" />
-          <span>{error}</span>
-        </div>
-      )}
+      <ErrorBanner error={error} onDismiss={clear} onRetry={retry} />
+      {loadError && <LoadError what="The list could not be loaded." why={loadError} onRetry={() => load(query.trim())} />}
       {notice && (
         <div className="status-banner">
           <Icon name="check" />
@@ -189,7 +185,7 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
       )}
 
       {users === null ? (
-        <div className="center-spinner"><div className="spinner" /></div>
+        !loadError && <div className="center-spinner"><div className="spinner" /></div>
       ) : users.length === 0 ? (
         <div className="empty-state">
           <Icon name="magnifying-glass" className="empty-icon" />
@@ -428,7 +424,8 @@ function RecipesView({ userFilter, onClearUser }: { userFilter: AppUser | null; 
   const [onlyAi, setOnlyAi] = useState(false);
   const [rows, setRows] = useState<ModRecipe[] | null>(null);
   const [total, setTotal] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { error, clear, run: attempt, retry } = useActionError();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const seq = useRef(0);
@@ -447,9 +444,9 @@ function RecipesView({ userFilter, onClearUser }: { userFilter: AppUser | null; 
         if (mine !== seq.current) return;
         setRows((prev) => (offset === 0 || !prev ? r.recipes : [...prev, ...r.recipes]));
         setTotal(r.total);
-        setError(null);
+        setLoadError(null);
       } catch (e) {
-        if (mine === seq.current) setError(plainError(e));
+        if (mine === seq.current) setLoadError(plainError(e));
       }
     },
     [query, userFilter, onlyAi],
@@ -460,17 +457,15 @@ function RecipesView({ userFilter, onClearUser }: { userFilter: AppUser | null; 
     return () => clearTimeout(t);
   }, [load]);
 
-  const run = async (id: string, fn: () => Promise<void>) => {
-    setBusy(id);
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(plainError(e));
-    } finally {
-      setBusy(null);
-    }
-  };
+  const run = (id: string, fn: () => Promise<void>) =>
+    attempt(async () => {
+      setBusy(id);
+      try {
+        await fn();
+      } finally {
+        setBusy(null);
+      }
+    });
   const patch = (id: string, p: Partial<ModRecipe>) =>
     setRows((prev) => (prev ? prev.map((r) => (r.id === id ? { ...r, ...p } : r)) : prev));
 
@@ -497,15 +492,11 @@ function RecipesView({ userFilter, onClearUser }: { userFilter: AppUser | null; 
         )}
       </div>
 
-      {error && (
-        <div className="status-banner error">
-          <Icon name="triangle-exclamation" />
-          <span>{error}</span>
-        </div>
-      )}
+      <ErrorBanner error={error} onDismiss={clear} onRetry={retry} />
+      {loadError && <LoadError what="The list could not be loaded." why={loadError} onRetry={() => load(0)} />}
 
       {rows === null ? (
-        <div className="center-spinner"><div className="spinner" /></div>
+        !loadError && <div className="center-spinner"><div className="spinner" /></div>
       ) : rows.length === 0 ? (
         <div className="empty-state">
           <Icon name="bowl-food" className="empty-icon" />
