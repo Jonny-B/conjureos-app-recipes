@@ -264,8 +264,27 @@ export interface OpenOptions {
   dark?: boolean;
 }
 
+/** The app in a frame ConjureOS parks beside its page, as it runs one that another app asked for. */
+export async function openParked(browser: Any, server: FakeServer): Promise<Any> {
+  const page = await context(browser, server, {}).then((c: Any) => c.newPage());
+  await page.goto("https://shell.test/");
+  const frame = page.frames()[1];
+  await frame.waitForFunction("window.__handlers", null, { timeout: 20_000 });
+  return { page, frame };
+}
+
 /** A page with the app open and its splash gone. */
-export async function open(browser: Any, server: FakeServer, { width = 390, height = 844, dark = false }: OpenOptions = {}): Promise<Any> {
+export async function open(browser: Any, server: FakeServer, options: OpenOptions = {}): Promise<Any> {
+  const page = await (await context(browser, server, options)).newPage();
+  page.setDefaultTimeout(8000);
+  page.errors = [];
+  page.on("pageerror", (e: unknown) => page.errors.push(String(e)));
+  await page.goto("https://recipes.test/app");
+  await page.waitForFunction("document.querySelector('.topbar') && !document.querySelector('.splash')", null, { timeout: 20_000 });
+  return page;
+}
+
+async function context(browser: Any, server: FakeServer, { width = 390, height = 844, dark = false }: OpenOptions): Promise<Any> {
   const context = await browser.newContext({
     viewport: { width, height },
     colorScheme: dark ? "dark" : "light",
@@ -288,6 +307,11 @@ export async function open(browser: Any, server: FakeServer, { width = 390, heig
   const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
   await context.route("**/*", (route: Any) => {
     const url: string = route.request().url();
+    if (url === "https://shell.test/") {
+      const body = `<div style="position:fixed;left:-99999px;top:0;width:1024px;height:768px;opacity:0">
+        <iframe src="https://recipes.test/app" style="width:100%;height:100%"></iframe></div>`;
+      return route.fulfill({ status: 200, contentType: "text/html", body });
+    }
     if (url.startsWith("https://recipes.test/app")) {
       return route.fulfill({ status: 200, contentType: "text/html", body: readFileSync(HTML, "utf8") });
     }
@@ -303,11 +327,5 @@ export async function open(browser: Any, server: FakeServer, { width = 390, heig
     }
     return route.abort();
   });
-  const page = await context.newPage();
-  page.setDefaultTimeout(8000);
-  page.errors = [];
-  page.on("pageerror", (e: unknown) => page.errors.push(String(e)));
-  await page.goto("https://recipes.test/app");
-  await page.waitForFunction("document.querySelector('.topbar') && !document.querySelector('.splash')", null, { timeout: 20_000 });
-  return page;
+  return context;
 }

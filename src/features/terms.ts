@@ -41,6 +41,10 @@ let acceptedVersion: string | null = null;
 let known = false;
 /** Set by App: shows the terms sheet, resolves true on accept, false on decline. */
 let opener: (() => Promise<boolean>) | null = null;
+/** Set by recipesApi: what the server says this person accepted. Throws when it cannot say. */
+let lookup: (() => Promise<string | null>) | null = null;
+/** The question on screen, so a second write waits for the same answer. */
+let asking: Promise<boolean> | null = null;
 
 /** What the server says the user accepted (from `myRole`). */
 export function setAcceptedTermsVersion(version: string | null): void {
@@ -50,6 +54,10 @@ export function setAcceptedTermsVersion(version: string | null): void {
 
 export function registerTermsOpener(fn: (() => Promise<boolean>) | null): void {
   opener = fn;
+}
+
+export function registerTermsLookup(fn: () => Promise<string | null>): void {
+  lookup = fn;
 }
 
 export function hasAcceptedCurrentTerms(): boolean {
@@ -63,14 +71,62 @@ export class TermsDeclinedError extends Error {
   }
 }
 
+/** The role check at startup may have failed, so what was accepted is looked up again when it matters. */
+async function accepted(): Promise<boolean> {
+  if (!known && lookup) setAcceptedTermsVersion(await lookup());
+  return hasAcceptedCurrentTerms();
+}
+
+function ask(): Promise<boolean> {
+  asking ??= opener!().finally(() => (asking = null));
+  return asking;
+}
+
 /**
  * Before any write that adds content: make sure the current terms are
  * accepted, asking if they aren't. Resolves when they are; throws
- * TermsDeclinedError if the user says no. Outside ConjureOS (no role loaded,
- * no opener) it does nothing — the dev server has no backend to refuse.
+ * TermsDeclinedError if the user says no. Outside ConjureOS (no opener) it
+ * does nothing — the dev server has no backend to refuse.
  */
 export async function ensureTermsAccepted(): Promise<void> {
-  if (!known || !opener || hasAcceptedCurrentTerms()) return;
-  const ok = await opener();
-  if (!ok) throw new TermsDeclinedError();
+  if (!opener || (await accepted())) return;
+  if (!(await ask())) throw new TermsDeclinedError();
+}
+
+/** ConjureOS stops waiting for an action after 30 seconds; the answer has to be out before that. */
+const REQUEST_WAIT_MS = 20_000;
+
+/**
+ * The same, for something another app or Chat asked for: called before any AI
+ * is paid for. Recipes may be running where nobody can see it, so there it
+ * says what to do at once. The sheet is left open for when Recipes is opened.
+ */
+export async function termsForRequest(): Promise<void> {
+  if (!opener || (await accepted())) return;
+  const answer = ask();
+  const said = (await onScreen())
+    ? await Promise.race([answer, new Promise<null>((r) => setTimeout(() => r(null), REQUEST_WAIT_MS))])
+    : null;
+  if (said === false) throw new TermsDeclinedError();
+  if (!said) throw new Error("Open Recipes and accept its terms first, then ask again.");
+}
+
+/**
+ * Whether this app can be seen. ConjureOS runs an app another app asks for in
+ * a frame parked beside the page, where an observer never sees it cross. The
+ * phone parks it in a way that cannot be told from inside.
+ */
+function onScreen(): Promise<boolean> {
+  if (typeof IntersectionObserver === "undefined") return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const done = (seen: boolean) => {
+      clearTimeout(late);
+      watch.disconnect();
+      resolve(seen);
+    };
+    const watch = new IntersectionObserver((e) => done(e.some((x) => x.isIntersecting)));
+    // A page that is not drawn at all (display: none) never hears back.
+    const late = setTimeout(() => done(false), 500);
+    watch.observe(document.documentElement);
+  });
 }

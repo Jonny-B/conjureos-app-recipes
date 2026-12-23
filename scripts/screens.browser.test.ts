@@ -3,7 +3,7 @@
  * What each check guards is in its own name; the pretend ConjureOS and
  * recipes-db are in browserHarness.ts.
  */
-import { FakeServer, launch, open, png } from "./browserHarness";
+import { FakeServer, launch, open, openParked, png } from "./browserHarness";
 
 let pass = 0;
 const failed: string[] = [];
@@ -131,6 +131,31 @@ await flow("a recipe that does not load", async () => {
   await again.click();
   await page.locator(".detail-screen").getByText("2 cups flour").waitFor();
   ok((await page.getByText("This recipe could not be loaded").count()) === 0, "R9 Try again opens it and the message goes");
+  await page.context().close();
+});
+
+await flow("asked by Chat while parked out of sight", async () => {
+  const server = new FakeServer();
+  server.terms = null;
+  const { page, frame } = await openParked(browser, server);
+  const began = Date.now();
+  const answer = await frame.evaluate(`Promise.race([
+    window.__handlers.importRecipeFromImage({ images: [{ mediaType: "image/png", data: "QUJD" }] }).then(() => "saved", (e) => e.message),
+    new Promise((r) => setTimeout(() => r("still waiting"), 5000)),
+  ])`);
+  ok(answer === "Open Recipes and accept its terms first, then ask again.", "R10 the answer comes back in words", answer);
+  ok(Date.now() - began < 3000 && server.aiCalls.length === 0, "R10 at once, and the photo is not read", server.aiCalls);
+  await page.context().close();
+});
+
+await flow("asked by Chat in sight", async () => {
+  const server = new FakeServer();
+  server.terms = null;
+  server.aiAnswer = COOKIES;
+  const page = await open(browser, server);
+  const answer = page.evaluate(`window.__handlers.importRecipeFromImage({ images: [{ mediaType: "image/png", data: "QUJD" }] }).then((r) => r.title, (e) => e.message)`);
+  await button(page, "I accept").click();
+  ok((await answer) === "Oat Cookies" && server.rows.length === 1, "R10 in sight, the terms are asked and the recipe is saved", await answer);
   await page.context().close();
 });
 

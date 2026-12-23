@@ -109,6 +109,8 @@ import {
 } from "../features/catalog";
 import { loadBlockedForWrite, blockRecipe, unblockRecipe } from "../features/blocked";
 import { parseDisplayQuantity, scaleRecipe } from "../features/scaling";
+import { plainError } from "../features/plainError";
+import { termsForRequest } from "../features/terms";
 import { RECIPE_LIMITS } from "../features/recipeLimits";
 import * as api from "./recipesApi";
 
@@ -356,6 +358,15 @@ async function getRecipe(rawParams?: unknown): Promise<{ recipe: SavedRecipe | n
   return { recipe: found ?? null };
 }
 
+/** Adding to the library needs the Recipes terms. The caller gets a sentence it can pass on. */
+async function termsFirst(): Promise<void> {
+  try {
+    await termsForRequest();
+  } catch (e) {
+    throw new Error(plainError(e));
+  }
+}
+
 async function addRecipe(rawParams?: unknown): Promise<{ slug: string; path: string }> {
   const p = asObject(rawParams);
   const recipeRaw = asObject(p.recipe ?? p);
@@ -390,6 +401,7 @@ async function addRecipe(rawParams?: unknown): Promise<{ slug: string; path: str
     nutrition,
     ...(summary ? { summary } : {}),
   };
+  await termsFirst();
   const saved = await saveRecipe(recipe);
   return { slug: saved.slug, path: saved.path };
 }
@@ -459,6 +471,8 @@ async function importRecipeFromImage(
 ): Promise<{ slug: string; title: string; path: string }> {
   const p = asObject(rawParams);
   const images = asChatImages(p.images);
+  // Before the photo is read, which costs credits.
+  await termsFirst();
   const recipe = await extractRecipeFromImages(images);
   const saved = await saveRecipe(recipe);
   return { slug: saved.slug, title: saved.title, path: saved.path };

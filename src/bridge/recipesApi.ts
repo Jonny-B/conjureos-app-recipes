@@ -15,7 +15,7 @@
  * (the old VFS markdown path is gone); use recipeIdFromPath() to recover the id.
  */
 import type { CatalogRecipe, Difficulty, NutritionStrip, Recipe, SavedRecipe } from "../types";
-import { ensureTermsAccepted } from "../features/terms";
+import { ensureTermsAccepted, registerTermsLookup } from "../features/terms";
 import { blockErrorLine, refusalFrom, reportErrorLine } from "../features/refusal";
 import type { ReportCategory } from "../features/report";
 
@@ -636,6 +636,12 @@ export async function getMyRole(): Promise<MyRole> {
     return { role: "user", email: null, err: e instanceof Error ? e.message : String(e), banned: false, termsVersion: null };
   }
 }
+
+registerTermsLookup(async () => {
+  const r = await getMyRole();
+  if (r.err) throw new Error(r.err);
+  return r.termsVersion;
+});
 
 /** Record acceptance of the Recipes terms (features/terms.ts). */
 export async function acceptTerms(version: string): Promise<void> {
