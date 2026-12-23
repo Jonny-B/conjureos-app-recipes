@@ -21,13 +21,36 @@ import type { Recipe, NutritionStrip } from "../types";
 // ── Quantity parsing for display ──────────────────────────────────────
 
 /**
- * Display-quantity parser — ASCII-only. See nutrition.ts for the full
- * rationale on why we don't accept Unicode fraction characters: the
- * literals corrupted in some ZIP-import pipelines, producing iframe-
- * fatal "Invalid regular expression" errors. AI-generated recipes use
- * ASCII fractions ("1/2 cup") universally, so this is zero practical
- * loss.
+ * This SOURCE is ASCII-only (see nutrition.ts): fraction characters written
+ * as literals corrupted in some ZIP-import pipelines, producing iframe-fatal
+ * "Invalid regular expression" errors. People do write them, so they are
+ * matched by escape and turned into "1/2" before anything is parsed.
  */
+const FRACTION_SIGN = "[\\u00BC-\\u00BE\\u2150-\\u215E]";
+/** "2", "1.5", "1/2" or "1 1/2". */
+const AMOUNT = "\\d+\\s+\\d+\\/\\d+|\\d+(?:\\.\\d+)?(?:\\/\\d+)?";
+const RANGE_MARK = "\\s*(?:-|\\u2013|to)\\s*";
+/** Every way an amount is written, and "1,000 g". */
+const WRITTEN = `(?:\\d+-\\d+\\/\\d+|\\d*\\s*${FRACTION_SIGN}|\\d{1,3}(?:,\\d{3})+(?![\\d,])|${AMOUNT})`;
+const LEADING = new RegExp(`^\\s*${WRITTEN}(?:${RANGE_MARK}${WRITTEN})?`);
+const FRACTION_SIGNS = new RegExp(`\\s*${FRACTION_SIGN}`, "g");
+
+/**
+ * The amount a line starts with, written one way instead of several: a
+ * fraction sign becomes "1/2", "1-1/2" becomes "1 1/2", and "1,000 g" loses
+ * its comma. Everything after it stays as the person wrote it.
+ */
+function plainAmount(line: string): string {
+  return line.replace(LEADING, (lead) =>
+    lead
+      .replace(FRACTION_SIGNS, (c) => ` ${c.trim().normalize("NFKD").replace("\u2044", "/")}`)
+      .replace(/(^|[^\d/.])(\d+)-(\d+)\/(\d+)/g, (all, before, whole, num, den) =>
+        Number(num) < Number(den) ? `${before}${whole} ${num}/${den}` : all,
+      )
+      .replace(/,/g, ""),
+  );
+}
+
 interface DisplayQuantity {
   /** Numeric coefficient, or null if the line carries no quantity. */
   count: number | null;
@@ -52,12 +75,25 @@ const KNOWN_UNITS = new Set([
   "quart", "quarts", "qt",
 ]);
 
+/** How many of a smaller unit make one of the bigger, for "1 lb. 4 oz.": the pairs people write together. */
+const SUBUNITS: Record<string, Record<string, number>> = {
+  lb: { oz: 16 },
+  pound: { oz: 16, ounce: 16 },
+  kg: { g: 1000 },
+  l: { ml: 1000 },
+  cup: { tbsp: 16, tablespoon: 16, tsp: 48, teaspoon: 48 },
+  tbsp: { tsp: 3 },
+  tablespoon: { tsp: 3, teaspoon: 3 },
+};
+const unitKey = (u: string | null): string => (u ?? "").toLowerCase().replace(/s$/, "");
+
 /**
  * Parse a recipe ingredient line into its scalable parts. Free-form lines
  * without a numeric quantity (e.g. "salt and pepper", "a handful of basil")
  * return count: null — the caller should leave those unchanged when scaling.
  */
-export function parseDisplayQuantity(line: string): DisplayQuantity {
+export function parseDisplayQuantity(raw: string): DisplayQuantity {
+  const line = plainAmount(raw);
   const tokens = line.trim().split(/\s+/);
   if (tokens.length === 0) return { count: null, unit: null, rest: line };
 
@@ -120,6 +156,13 @@ function parseNumericToken(token: string): number | null {
   return null;
 }
 
+const RANGE = new RegExp(`^\\s*(${AMOUNT})${RANGE_MARK}(${AMOUNT})\\b\\s*(.*)$`);
+
+function parseAmount(text: string): number | null {
+  const parts = text.split(/\s+/).map(parseNumericToken);
+  return parts.some((n) => n === null) ? null : parts.reduce<number>((sum, n) => sum + n!, 0);
+}
+
 // ── Scaled-line formatting ────────────────────────────────────────────
 
 /**
@@ -159,17 +202,24 @@ export function formatScaledNumber(n: number): string {
  * Scale a single ingredient line by a numeric factor. If the line has
  * no parseable quantity ("salt and pepper"), it passes through unchanged.
  */
-export function scaleLine(line: string, factor: number): string {
-  if (factor === 1 || !Number.isFinite(factor) || factor <= 0) return line;
+export function scaleLine(raw: string, factor: number): string {
+  if (factor === 1 || !Number.isFinite(factor) || factor <= 0) return raw;
+  const line = plainAmount(raw);
+  // "1,000 g" comes back as "2,000 g", the way it was written.
+  const grouped = /\d,\d/.test(raw.match(LEADING)?.[0] ?? "");
+  const amount = (n: number): string => {
+    const text = formatScaledNumber(n);
+    return grouped ? text.replace(/^\d+/, (w) => w.replace(/\B(?=(?:\d{3})+$)/g, ",")) : text;
+  };
   // A range, "2-3 cups" or "2 to 3 cups": both ends scale. It used to parse as
   // no quantity at all and pass through unscaled.
-  const range = line.match(/^\s*(\d+(?:\.\d+)?(?:\/\d+)?)\s*(?:-|–|to)\s*(\d+(?:\.\d+)?(?:\/\d+)?)\b\s*(.*)$/);
+  const range = line.match(RANGE);
   if (range) {
-    const lo = parseNumericToken(range[1]!);
-    const hi = parseNumericToken(range[2]!);
+    const lo = parseAmount(range[1]!);
+    const hi = parseAmount(range[2]!);
     if (lo !== null && hi !== null && hi > lo) {
       const tail = range[3]!.trim();
-      return `${formatScaledNumber(lo * factor)}-${formatScaledNumber(hi * factor)}${tail ? ` ${tail}` : ""}`;
+      return `${amount(lo * factor)}-${amount(hi * factor)}${tail ? ` ${tail}` : ""}`;
     }
   }
   // A compound amount, "1 cup + 2 tbsp flour" or "1 cup plus 2 tbsp": the
@@ -183,8 +233,17 @@ export function scaleLine(line: string, factor: number): string {
     }
   }
   const parsed = parseDisplayQuantity(line);
-  if (parsed.count === null) return line;
+  if (parsed.count === null) return raw;
   const scaled = parsed.count * factor;
+  // "1 lb. 4 oz. beef" is one amount in two units, so both scale. When the
+  // bigger one gets too small to say, it is carried into the smaller.
+  const second = parseDisplayQuantity(parsed.rest);
+  const per = second.count !== null ? SUBUNITS[unitKey(parsed.unit)]?.[unitKey(second.unit)] : undefined;
+  if (per) {
+    if (scaled >= SMALLEST_RENDERABLE) return `${amount(scaled)} ${parsed.unit} ${scaleLine(parsed.rest, factor)}`;
+    const together = parsed.count * per + second.count!;
+    return scaleLine(`${together} ${second.unit} ${second.rest}`.trim(), factor);
+  }
   // A REQUIRED ingredient must never scale down to the word "0".
   //
   // formatScaledNumber falls through to `${Math.floor(n)}` once the fraction
@@ -202,9 +261,9 @@ export function scaleLine(line: string, factor: number): string {
     // ("a trace of tsp baking powder" is not a sentence), and the ingredient
     // name alone is what the cook needs to see on the line.
     const what = parsed.rest || parsed.unit;
-    return what ? `a trace of ${what}` : line;
+    return what ? `a trace of ${what}` : raw;
   }
-  const parts: string[] = [formatScaledNumber(scaled)];
+  const parts: string[] = [amount(scaled)];
   if (parsed.unit) parts.push(parsed.unit);
   if (parsed.rest) parts.push(parsed.rest);
   return parts.join(" ");
