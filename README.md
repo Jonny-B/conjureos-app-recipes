@@ -130,7 +130,8 @@ npm install
 npm run dev          # conj-pack dev: esbuild dev server (no Vite), live reload
 npm run build        # the REAL store bundle (ConjureOS @bundle) -> dist/recipes.html
 npm run typecheck    # tsc -b --noEmit
-npm test             # theme, catalog paging, pack pin, app type (plain tsx, no framework)
+npm test             # the rules, one file per subject (plain tsx, no framework)
+npm run test:browser # taps through the built app in Chromium; run `npm run build` first
 ```
 
 `npm run dev` is a fast esbuild dev server. It serves and live-reloads your source; it does **not** stand up any part of the ConjureOS bridge — there is no injected shim, so `ai.complete`, `actions.*`, `auth.whoami`, `notify` and the VFS are absent locally (ConjureOS #722). The app's own wrappers (`src/bridge/ai.ts`, `vfs.ts`, `whoami.ts`, and the role and upload calls in `recipesApi.ts`) fall back to in-app stand-ins when the host is missing — canned AI JSON, an in-memory VFS, a pretend admin — so the UI stays iterable; that is the app's code, not `conj-pack`, and it proves nothing about the real bridge. Dev is also **not** the same pipeline as the store build, so code can pass in dev and still break on import.
@@ -174,7 +175,7 @@ The app registers eighteen actions via ConjureOS's [action bridge](https://githu
 
 | Action | Scope | What it does |
 |---|---|---|
-| `searchRecipes({ query?, category?, limit? })` | read | Search the catalog. `ingredients` are canonical names ("chicken breasts"), not lines |
+| `searchRecipes({ query?, category?, limit? })` | read | Search the catalog. `ingredients` are canonical names ("chicken breasts"), not lines; `ingredientLines` has those, unless they could not be loaded |
 | `getCatalogRecipe({ id })` | read | One catalog recipe in full: ingredient lines, instructions, nutrition, photo and its credit |
 | `listCategories()` | read | The category taxonomy with counts |
 | `listChefPicks({ limit? })` | read | The featured chef recipes, newest first |
@@ -194,6 +195,8 @@ Reads (`actions.read`) are side-effect-free, but they are gated too: ConjureOS a
 Every param is validated strictly (types, lengths, id formats); a bad one is rejected with a message, never repaired into a different request. A read that can't reach the backend fails rather than answering empty, because "no recipes" and "couldn't look" lead a caller to different decisions.
 
 `listRecipes`, `searchRecipes` and `getRecipe` are Conjure Pantry's contract (see [How other apps reach this one](#how-other-apps-reach-this-one)); `getCatalogRecipe` and `getSharedRecipe` also satisfy its `recipe` shape. Check `conjureos-pantry/scripts/needs.test.ts` before changing any `returns` schema.
+
+Every one of these recipe answers also carries `ingredientLines` (optional): each line as written. Canonical names leave out options and brackets ("or thin flat egg noodles"), so a caller checking for an allergen must read the lines.
 
 ## Security posture
 

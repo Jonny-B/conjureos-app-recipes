@@ -42,6 +42,10 @@ catalog's canonical tokens) and declare them `required`. Without that, Pantry
 could plan only from the handful of recipes a user has saved; with an empty
 library it planned nothing at all (ConjureOS #915).
 
+Those tokens leave out options and brackets, which can be the allergen, so every
+recipe answer also carries the lines as written in an optional `ingredientLines`
+(`searchRecipes` asks recipes-db `catalogLines` for them).
+
 The other actions (0.59.0 added `getCatalogRecipe`, `getSharedRecipe`,
 `listChefPicks`, `parseIngredients`, `estimateNutrition`, `scaleRecipe`,
 `unmarkCooked`, and `listRecipes`' `favoritesOnly`/`cookedSince`) are documented
@@ -146,10 +150,13 @@ itself is never a setting: `data-theme` is always written as `"spr"`, and
 (Conjure Pantry locks BOTH axes — Spring and light — so do not copy its
 `theme.ts` here, or this app loses its dark mode.)
 
-`npm test` runs four plain-tsx scripts, no framework: `theme.test.ts` (19
-cases; 18 exercise `theme.ts`, the last reads `src/conjureos-ui.css` off disk to
-guard the re-sync below), `catalog.test.ts` (the catalog's paging, ConjureOS
-#535), `pack-pin.test.ts` and `app-type.test.ts`.
+`npm test` runs plain-tsx scripts, no framework, one per subject
+(`scripts/*.test.ts`). `theme.test.ts` has 19 cases; 18 exercise `theme.ts`, the
+last reads `src/conjureos-ui.css` off disk to guard the re-sync below.
+`npm run test:browser` taps through `dist/recipes.html` in Chromium against a
+stand-in recipes-db (`scripts/browserHarness.ts`). It is not in `npm test`: it
+needs `npm run build` first and Playwright, which is not a dependency here
+(`NODE_PATH=$(npm root -g)` finds a global one), and prints SKIP without it.
 
 `src/conjureos-ui.css` is a VENDORED copy of `@conjureos/ui` `dist/ui.css` and
 must stay at a 1.x version — 0.x had one dark palette and no light/dark axis, so
@@ -223,6 +230,11 @@ page layout, dedupes against the catalog, and writes `scripts/nhlbi-recipes.json
 `scripts/import-nhlbi.mjs` imports exactly that list (idempotent, per project,
 service-role key). The photo pairing was checked by eye on a contact sheet;
 `NOT_THE_DISH` in the census names the ones rejected.
+
+Some rows' `tokens` lost the food ("unsalted" for unsalted peanuts).
+`scripts/token-fixes.mjs` lists them and `scripts/fix-catalog-tokens.mjs`
+corrects exactly those rows (idempotent, `--dry-run`, per project, service-role
+key).
 
 **Photo credits** (owner decision, 2026-09-28): photos published free for reuse
 alongside free recipes are used without chasing each photo's rights, and any

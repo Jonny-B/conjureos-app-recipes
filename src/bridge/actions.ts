@@ -274,6 +274,8 @@ interface ListedRecipe {
   cookTime: number;
   servings: number;
   ingredients: string[];
+  /** The same lines, under the name every recipe answer carries them by. */
+  ingredientLines: string[];
   savedAt: string;
   madeCount: number;
   /** ISO timestamp of the most recent cook, or null. Lets calorie/health
@@ -342,6 +344,7 @@ function projectListed(r: SavedRecipe): ListedRecipe {
     cookTime: r.cookTime,
     servings: r.servings,
     ingredients: r.ingredients,
+    ingredientLines: r.ingredients,
     savedAt: r.savedAt,
     madeCount: r.madeCount,
     lastMadeAt: r.lastMadeAt ?? null,
@@ -350,14 +353,14 @@ function projectListed(r: SavedRecipe): ListedRecipe {
   };
 }
 
-async function getRecipe(rawParams?: unknown): Promise<{ recipe: Omit<SavedRecipe, "imageOriginal"> | null }> {
+async function getRecipe(rawParams?: unknown): Promise<{ recipe: Record<string, unknown> | null }> {
   const p = asObject(rawParams);
   const slug = asSlug(p.slug);
   const all = await requireLibrary();
   const found = all.find((r) => r.slug === slug);
   if (!found) return { recipe: null };
   const { imageOriginal: _own, ...recipe } = found;
-  return { recipe };
+  return { recipe: { ...recipe, ingredientLines: recipe.ingredients } };
 }
 
 /** Adding to the library needs the Recipes terms. The caller gets a sentence it can pass on. */
@@ -546,11 +549,16 @@ async function searchRecipes(rawParams?: unknown): Promise<{ recipes: unknown[] 
   await requireCatalog();
   let hits = query ? searchCatalog(query) : getCatalog();
   if (category) hits = hits.filter((r) => r.category.toLowerCase() === category.toLowerCase());
+  hits = hits.slice(0, Math.max(1, limit));
+  // The canonical names leave out options and brackets ("or egg noodles"), so
+  // a caller checking for an allergen needs the lines as written.
+  const lines = await api.fetchCatalogLines(hits.map((r) => r.id));
   return {
-    recipes: hits.slice(0, Math.max(1, limit)).map((r) => ({
+    recipes: hits.map((r) => ({
       id: r.id,
       title: r.title,
       ingredients: Array.isArray(r.tokens) ? [...r.tokens] : [],
+      ...(lines.has(r.id) ? { ingredientLines: lines.get(r.id) } : {}),
       category: r.category,
       difficulty: r.difficulty,
       cookTime: r.cookTime,
@@ -648,6 +656,7 @@ function projectCatalog(r: CatalogRecipe): Record<string, unknown> {
     cookTime: r.cookTime,
     servings: r.servings,
     ingredients: r.ingredients,
+    ingredientLines: r.ingredients,
     instructions: r.instructions,
     tokens: r.tokens,
     nutrition: r.nutrition ?? null,
@@ -713,6 +722,7 @@ async function listChefPicks(rawParams?: unknown): Promise<{ recipes: Record<str
       cookTime: r.cookTime,
       servings: r.servings,
       ingredients: r.tokens,
+      ingredientLines: r.ingredients,
       ...(r.imageUrl ? { imageUrl: r.imageUrl } : {}),
     })),
   };

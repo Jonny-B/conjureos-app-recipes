@@ -274,6 +274,32 @@ async function fetchCatalogPage(offset: number): Promise<{ recipes?: DbRecipe[];
   throw lastError instanceof Error ? lastError : new Error("catalog fetch failed");
 }
 
+const linesById = new Map<string, string[]>();
+
+/**
+ * The full ingredient lines of catalog recipes, by id. The catalog in memory
+ * carries canonical names only. Anything it could not get is left out.
+ */
+export async function fetchCatalogLines(ids: string[]): Promise<Map<string, string[]>> {
+  const missing = ids.filter((id) => !linesById.has(id));
+  if (missing.length) {
+    try {
+      const res = await fetch(apiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "catalogLines", ids: missing }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) throw new Error(`catalogLines ${res.status}`);
+      const { lines } = (await res.json()) as { lines?: Record<string, string[]> };
+      for (const [id, l] of Object.entries(lines ?? {})) linesById.set(id, l);
+    } catch (e) {
+      console.warn("[recipes] ingredient lines not loaded:", e);
+    }
+  }
+  return linesById;
+}
+
 /** One full catalog recipe (ingredients + instructions), fetched when opened. */
 export async function fetchCatalogRecipe(id: string): Promise<CatalogRecipe | null> {
   const res = await fetch(apiUrl(), {
