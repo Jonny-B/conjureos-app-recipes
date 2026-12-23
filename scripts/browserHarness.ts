@@ -107,6 +107,8 @@ export class FakeServer {
   terms: string | null = "2026-10-01";
   role = "user";
   room = true;
+  /** Accounts that have opened Recipes, newest first; test accounts are left out of what an admin sees. */
+  users: { userId: string; test?: boolean }[] = [];
   /** Actions that fail, by name, with the error to throw. */
   failing = new Map<string, Error>();
   /** The AI waits for this before it answers. */
@@ -183,6 +185,23 @@ export class FakeServer {
         return { room: this.room };
       case "uploadImage":
         return { url: this.photo(`${params.ai ? "ai-" : ""}${++this.n}.jpg`) };
+      case "adminListUsers": {
+        const page = this.users.slice(params.offset, params.offset + params.limit);
+        const users = page.filter((u) => !u.test).map((u) => ({
+          ...u, email: `${u.userId}@test`, displayName: `Person ${u.userId}`, role: "user", createdAt: "2026-12-01", lastSeenAt: "2026-12-01",
+        }));
+        const total = this.users.length - (page.length - users.length);
+        return { users, total, nextOffset: page.length < params.limit ? null : params.offset + page.length };
+      }
+      case "adminListRecipes": {
+        const rows = this.rows.filter((r) => r.owner !== "catalog");
+        return { recipes: rows.map((r) => ({ ...this.api(r), imageOriginal: r.imageOriginal, creatorId: r.owner, creatorEmail: "someone@test" })), total: rows.length };
+      }
+      case "adminSetRecipeImage": {
+        const r = this.rows.find((x) => x.id === params.id)!;
+        this.setPhoto(r, params.url, null);
+        return { recipe: { ...this.api(r), imageOriginal: r.imageOriginal } };
+      }
       default:
         throw refusal(400, "unknown_action");
     }

@@ -701,10 +701,19 @@ export async function acceptTerms(version: string): Promise<void> {
 }
 
 /** Admin-only: search the user directory (by email / display name). */
-export async function adminListUsers(query = "", limit = 50, offset = 0): Promise<{ users: AppUser[]; total: number }> {
-  if (!isBackendAvailable()) return { users: MOCK_USERS, total: MOCK_USERS.length };
-  const r = await invokeRaw<{ users?: AppUser[]; total?: number }>("adminListUsers", { query, limit, offset });
-  return { users: r.users ?? [], total: r.total ?? 0 };
+export async function adminListUsers(
+  query = "",
+  limit = 50,
+  offset = 0,
+): Promise<{ users: AppUser[]; total: number; nextOffset: number | null }> {
+  if (!isBackendAvailable()) return { users: MOCK_USERS, total: MOCK_USERS.length, nextOffset: null };
+  const r = await invokeRaw<{ users?: AppUser[]; total?: number; nextOffset?: number | null }>("adminListUsers", { query, limit, offset });
+  const users = r.users ?? [];
+  const total = r.total ?? 0;
+  const shown = offset + users.length;
+  // The server says where the next page starts, since it leaves test accounts
+  // out of a page. An older one does not say.
+  return { users, total, nextOffset: r.nextOffset !== undefined ? r.nextOffset : shown < total ? shown : null };
 }
 
 /** Admin-only: set a user's role. */

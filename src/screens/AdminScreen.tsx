@@ -89,6 +89,7 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
   const [query, setQuery] = useState("");
   const [users, setUsers] = useState<AppUser[] | null>(null);
   const [total, setTotal] = useState(0);
+  const [next, setNext] = useState<number | null>(null); // where the next page starts
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // userId mid-update
@@ -100,8 +101,10 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
     try {
       const r = await adminListUsers(q, PAGE, offset);
       if (mine !== seq.current) return;
-      setUsers((prev) => (offset === 0 || !prev ? r.users : [...prev, ...r.users]));
+      // Someone who opens Recipes meanwhile moves up the list and can come round again.
+      setUsers((prev) => (offset === 0 || !prev ? r.users : [...prev, ...r.users.filter((u) => !prev.some((p) => p.userId === u.userId))]));
       setTotal(r.total);
+      setNext(r.nextOffset);
       setError(null);
     } catch (e) {
       if (mine === seq.current) setError(plainError(e));
@@ -279,10 +282,10 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
           })}
         </div>
       )}
-      {users && users.length < total && (
+      {users && next !== null && (
         <div style={{ textAlign: "center" }}>
-          <button className="btn ghost" onClick={() => void load(query.trim(), users.length)}>
-            Show more ({total - users.length} left)
+          <button className="btn ghost" onClick={() => void load(query.trim(), next)}>
+            Show more
           </button>
         </div>
       )}

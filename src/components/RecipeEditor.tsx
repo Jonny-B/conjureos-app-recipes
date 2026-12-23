@@ -354,8 +354,9 @@ function EditablePreview({
             <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}>(optional blog)</span>
           </h4>
           <p className="muted" style={{ fontSize: 13, marginTop: 0 }}>
-            The story behind the dish — a memory, where it's from, a bit of your life and career.
-            Readers scroll through this before the recipe, or skip straight to it. Markdown supported.
+            The story behind the dish: a memory, where it's from, a bit of your life and career.
+            Readers scroll through this before the recipe, or skip straight to it. For a heading,
+            start a line with # and leave an empty line above and below it.
           </p>
           <textarea
             className="chef-blog-input"

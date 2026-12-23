@@ -295,6 +295,57 @@ await flow("a photo enhanced before the first save", async () => {
   await page.context().close();
 });
 
+await flow("an admin and someone's photo", async () => {
+  const server = new FakeServer();
+  server.role = "admin";
+  const theirs = server.photo("theirs.jpg");
+  const row = server.row({ title: "Plain Rice", owner: "someone", imageUrl: theirs });
+  const page = await open(browser, server);
+  await page.getByRole("button", { name: "Admin" }).click();
+  await page.getByRole("tab", { name: "Recipes" }).click();
+  await button(page, /^Enhance/).click();
+  await button(page, "Original").waitFor();
+  ok(/\/ai-/.test(row.imageUrl!) && server.images.has(theirs), "R1 an admin's AI photo keeps the person's own", row);
+  await page.reload();
+  await page.getByRole("button", { name: "Admin" }).click();
+  await page.getByRole("tab", { name: "Recipes" }).click();
+  await button(page, "Original").click();
+  await button(page, "Original").waitFor({ state: "detached" });
+  ok(row.imageUrl === theirs, "R1 and it can be put back later", row);
+  await page.context().close();
+});
+
+await flow("an admin paging through people", async () => {
+  const server = new FakeServer();
+  server.role = "admin";
+  server.users = Array.from({ length: 120 }, (_, i) => ({ userId: `u${i}`, test: i % 5 === 0 }));
+  const page = await open(browser, server);
+  await page.getByRole("button", { name: "Admin" }).click();
+  await button(page, /^Show more/).click();
+  await page.getByText("Person u99", { exact: true }).waitFor();
+  await button(page, /^Show more/).click();
+  await page.getByText("Person u119", { exact: true }).waitFor();
+  const names = await page.getByText(/^Person u/).allTextContents();
+  ok(names.length === 96 && new Set(names).size === 96, "R19 everyone is listed, once", names.length);
+  ok((await button(page, /^Show more/).count()) === 0, "R19 and the list ends");
+  await page.context().close();
+});
+
+await flow("the Studio's list", async () => {
+  for (const role of ["chef", "admin"]) {
+    const server = new FakeServer();
+    server.role = role;
+    server.row({ title: "My Stew", chefFeatured: true });
+    server.row({ title: "Another Chef's Pie", chefFeatured: true, owner: "someone" });
+    const page = await open(browser, server);
+    await page.getByRole("button", { name: "Studio" }).click();
+    await page.locator(".studio-screen").getByText("My Stew").waitFor();
+    const others = await page.locator(".studio-screen").getByText("Another Chef's Pie").count();
+    ok(others === (role === "admin" ? 1 : 0), `R19 the Studio lists what ${role === "admin" ? "an admin" : "a chef"} can change`, others);
+    await page.context().close();
+  }
+});
+
 await flow("asked by Chat while parked out of sight", async () => {
   const server = new FakeServer();
   server.terms = null;

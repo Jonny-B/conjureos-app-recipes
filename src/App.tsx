@@ -182,7 +182,7 @@ export function App() {
               }
             />
           )}
-          {tab === "studio" && <StudioScreen />}
+          {tab === "studio" && <StudioScreen isAdmin={role === "admin"} />}
           {tab === "admin" && <AdminScreen myEmail={myEmail} />}
         </div>
         {cookTarget && (

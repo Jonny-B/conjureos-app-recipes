@@ -21,16 +21,19 @@ type Mode =
  * publish promoted recipes — via the shared manual/snap create flows in chef
  * mode — each with an optional long-form blog. Publishing marks the recipe
  * chef_featured + public server-side, so it surfaces app-wide as his newest.
+ *
+ * A chef sees the recipes they published, which are the ones they can change.
+ * An admin can change any chef's, so an admin sees them all.
  */
-export function StudioScreen() {
+export function StudioScreen({ isAdmin }: { isAdmin: boolean }) {
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [posts, setPosts] = useState<CatalogRecipe[] | null>(null);
 
   const refresh = useCallback(() => {
-    fetchChefLatest(50)
-      .then((l) => setPosts(l.filter((r) => !isRecipeHidden(r.id))))
+    fetchChefLatest(100)
+      .then((l) => setPosts(l.filter((r) => (isAdmin || r.mine) && !isRecipeHidden(r.id))))
       .catch(() => setPosts([]));
-  }, []);
+  }, [isAdmin]);
 
   useEffect(() => {
     refresh();
@@ -87,7 +90,7 @@ export function StudioScreen() {
         </button>
       </div>
 
-      <h3 style={{ marginBottom: 8 }}>Your published recipes</h3>
+      <h3 style={{ marginBottom: 8 }}>{isAdmin ? "Published chef recipes" : "Your published recipes"}</h3>
       {posts === null ? (
         <div className="center-spinner"><div className="spinner" /></div>
       ) : posts.length === 0 ? (
