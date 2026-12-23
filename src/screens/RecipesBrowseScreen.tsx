@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { withoutSavedTwins } from "../features/feedMerge";
+import { inCategory, withoutSavedTwins } from "../features/feedMerge";
 import type { CatalogRecipe, FeedRecipe, Recipe, RecipeSource, SavedRecipe } from "../types";
 import { getCatalog, categories, toRecipe, loadRecipeBody, withRecipeBody, patchCatalogRecipe, isCatalogLoaded, isCatalogLoading } from "../features/catalog";
 import {
@@ -33,7 +33,7 @@ interface Props {
   source: RecipeSource;
   onSourceChange: (s: RecipeSource) => void;
   /** Enter the guided cook for a recipe (savedRecipe set when it's in the library). */
-  onCook: (recipe: Recipe, saved: SavedRecipe | null) => void;
+  onCook: (recipe: Recipe, saved: SavedRecipe | null) => Promise<void>;
   /** Bumped by App when the catalog reloads from the DB, so the memos re-run. */
   catalogVersion?: number;
   /** Bumped by App when the blocked list changes, so the chef pick is re-read. */
@@ -68,7 +68,7 @@ function keyOf(fi: FeedRecipe): string {
   return fi.kind === "catalog" ? `c:${fi.id}` : `s:${fi.recipe.path}`;
 }
 
-export function RecipesBrowseScreen({ source, onSourceChange, onCook, catalogVersion = 0, blockVersion = 0, isAdmin = false, mayAuthor = false, cooking = false, onCatalogRetry }: Props) {
+export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook, catalogVersion = 0, blockVersion = 0, isAdmin = false, mayAuthor = false, cooking = false, onCatalogRetry }: Props) {
   const [saved, setSaved] = useState<SavedRecipe[]>([]);
   /**
    * A cook left running, if there is one.
@@ -162,20 +162,15 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook, catalogVer
 
   const ranked = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const items = feedItems.filter((fi) => {
-      if (q && !matchesQuery(fi, q)) return false;
-      if (source === "all" && category !== "all") {
-        return fi.kind === "catalog" && fi.recipe.category === category;
-      }
-      return true;
-    });
+    const filed = source === "all" && category !== "all" ? inCategory(catalog, category) : null;
+    const items = feedItems.filter((fi) => (!q || matchesQuery(fi, q)) && (!filed || filed(fi)));
     return items.slice().sort((a, b) => {
       if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
       const ak = a.kind === "saved" ? 0 : 1;
       const bk = b.kind === "saved" ? 0 : 1;
       return ak - bk;
     });
-  }, [feedItems, query, category, source]);
+  }, [feedItems, query, category, source, catalog]);
 
   const visible = ranked.slice(0, page * PAGE_SIZE);
 
@@ -210,7 +205,9 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook, catalogVer
   // All four go through `run` so a failure surfaces in the banner instead of
   // the console — see components/ErrorBanner. Delete is the one that hurt
   // most: the confirm dialog just sat there when the call rejected.
-  const { error: actionError, clear: clearActionError, run } = useActionError();
+  const { error: actionError, clear: clearActionError, run, runAgainable, retry } = useActionError();
+  const onCook = (recipe: Recipe, from: SavedRecipe | null) => void runAgainable(() => startCook(recipe, from));
+  const open = (fi: FeedRecipe) => runAgainable(async () => setSelected(await withRecipeBody(fi)));
   const onToggleFavorite = (fi: FeedRecipe) =>
     run(async () => {
       if (fi.kind === "catalog") setFavs(await toggleCatalogFavorite(fi.id));
@@ -275,7 +272,7 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook, catalogVer
       saved.some((s) => s.title.toLowerCase() === resolvedSelected.recipe.title.toLowerCase());
     return (
       <>
-        <ErrorBanner error={actionError} onDismiss={clearActionError} />
+        <ErrorBanner error={actionError} onDismiss={clearActionError} onRetry={retry} />
         <RecipeDetail
           feed={resolvedSelected}
           inLibrary={inLibrary}
@@ -307,7 +304,7 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook, catalogVer
 
   return (
     <div className="browse-screen">
-      <ErrorBanner error={actionError} onDismiss={clearActionError} />
+      <ErrorBanner error={actionError} onDismiss={clearActionError} onRetry={retry} />
       {/* After the library loads: resuming matches the session to its saved
           recipe, and before then every session looked unsaved. */}
       {resumable && loaded && (
@@ -342,7 +339,7 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook, catalogVer
       {browsing && hero && (
         <HeroPick
           scored={hero}
-          onView={() => run(async () => setSelected(await withRecipeBody(hero.fi)))}
+          onView={() => void open(hero.fi)}
           onShuffle={() => setShuffle((n) => n + 1)}
           canShuffle={heroPool.length > 1}
         />
@@ -353,16 +350,7 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook, catalogVer
         <button
           className="chef-promo"
           onClick={() =>
-            run(async () =>
-              setSelected(
-                await withRecipeBody({
-                  kind: "catalog" as const,
-                  id: chefPick.id,
-                  recipe: chefPick,
-                  favorite: favs.has(chefPick.id),
-                }),
-              ),
-            )
+            void open({ kind: "catalog", id: chefPick.id, recipe: chefPick, favorite: favs.has(chefPick.id) })
           }
         >
           <span className="chef-promo-eyebrow">
@@ -479,7 +467,7 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook, catalogVer
               <RecipeRow
                 key={keyOf(fi)}
                 fi={fi}
-                onOpen={() => run(async () => setSelected(await withRecipeBody(fi)))}
+                onOpen={() => void open(fi)}
               />
             ))}
           </div>

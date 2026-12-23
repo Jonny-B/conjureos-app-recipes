@@ -25,26 +25,57 @@ export function useActionError(): {
   clear: () => void;
   /** Run a mutation; on failure surface the message instead of swallowing it. */
   run: (fn: () => Promise<unknown>) => Promise<void>;
+  /** The same for something worth offering again, such as opening a recipe. */
+  runAgainable: (fn: () => Promise<unknown>) => Promise<void>;
+  /** Does it over; null when what failed is not offered again. */
+  retry: (() => void) | null;
 } {
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState<{ fn: () => Promise<unknown> } | null>(null);
   const clear = useCallback(() => setError(null), []);
   const run = useCallback(async (fn: () => Promise<unknown>) => {
     setError(null);
+    setFailed(null);
     try {
       await fn();
     } catch (e) {
       setError(errText(e));
     }
   }, []);
-  return { error, clear, run };
+  const runAgainable = useCallback(
+    (fn: () => Promise<unknown>) =>
+      run(async () => {
+        try {
+          await fn();
+        } catch (e) {
+          setFailed({ fn });
+          throw e;
+        }
+      }),
+    [run],
+  );
+  return { error, clear, run, runAgainable, retry: failed ? () => void runAgainable(failed.fn) : null };
 }
 
-export function ErrorBanner({ error, onDismiss }: { error: string | null; onDismiss?: () => void }) {
+export function ErrorBanner({
+  error,
+  onDismiss,
+  onRetry,
+}: {
+  error: string | null;
+  onDismiss?: () => void;
+  onRetry?: (() => void) | null;
+}) {
   if (!error) return null;
   return (
-    <div className="status-banner error" style={{ marginBottom: 8 }}>
+    <div className="status-banner error action-error" role="alert">
       <Icon name="triangle-exclamation" />
       <span>{error}</span>
+      {onRetry && (
+        <button className="btn ghost" type="button" onClick={onRetry}>
+          Try again
+        </button>
+      )}
       {onDismiss && (
         <button className="link-btn" type="button" onClick={onDismiss} style={{ marginLeft: "auto" }}>
           Dismiss

@@ -1,7 +1,7 @@
 /** Polish batch (ConjureOS #1243): no internal id in the footer, saved catalog recipes listed once, one price wording, plain errors. Plain tsx. */
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { withoutSavedTwins } from "../src/features/feedMerge";
+import { inCategory, withoutSavedTwins } from "../src/features/feedMerge";
 import { plainError } from "../src/features/plainError";
 import { costLabel } from "../src/hooks/usePhotoActions";
 import { RecipeDetail } from "../src/screens/RecipeDetail";
@@ -19,6 +19,16 @@ const cat = [{ title: "Pumpkin Cookies", id: "1" }, { title: "Chili", id: "2" }]
 const twin = withoutSavedTwins(cat, [{ title: " pumpkin cookies " }]);
 ok(twin.length === 1 && twin[0]!.id === "2", "saved twin is dropped from the catalog side");
 ok(withoutSavedTwins(cat, []).length === 2, "no saved recipes keeps the catalog whole");
+
+// Bug hunt D8 R8: in a category, the saved copy stands where its catalog twin was.
+{
+  const rows = [{ title: "Bean Soup", category: "Soup" }, { title: "Chili", category: "Dinner" }];
+  const soup = inCategory(rows, "Soup");
+  const fi = (kind: string, title: string, category?: string) => ({ kind, recipe: { title, category } }) as never;
+  ok(soup(fi("saved", " bean soup")), "a saved catalog soup is still a soup");
+  ok(!soup(fi("saved", "Chili")) && !soup(fi("saved", "My own stew")), "other saved recipes are not");
+  ok(soup(fi("catalog", "Leek Soup", "Soup")) && !soup(fi("catalog", "Chili", "Dinner")), "catalog rows go by their own category");
+}
 
 // 3. one wording for the price.
 ok(costLabel(null, true) === null, "no quote, no price");

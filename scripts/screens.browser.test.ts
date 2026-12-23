@@ -93,6 +93,47 @@ await flow("a see-through picture", async () => {
   await page.context().close();
 });
 
+/** A server with a small catalog: soups, and enough dinners to scroll past. */
+function withCatalog(): FakeServer {
+  const server = new FakeServer();
+  server.row({ title: "Bean Soup", category: "Soup", owner: "catalog", ingredients: ["1 can beans"], instructions: ["Heat the beans."] });
+  for (let i = 10; i < 40; i++) server.row({ title: `Dinner ${i}`, category: "Dinner", owner: "catalog" });
+  return server;
+}
+
+await flow("saving a catalog soup", async () => {
+  const server = withCatalog();
+  const page = await open(browser, server);
+  await button(page, /^Soup/).click();
+  await page.locator(".browse-list").getByText("Bean Soup").click();
+  await button(page, "More actions").click();
+  await button(page, "Save to my recipes").click();
+  await button(page, /^Back/).click();
+  ok(server.rows.some((r) => r.owner === "me" && r.title === "Bean Soup"), "the soup was saved");
+  ok((await page.locator(".browse-list").getByText("Bean Soup").count()) === 1, "R8 a saved soup is still in Soup, once");
+  await page.context().close();
+});
+
+await flow("a recipe that does not load", async () => {
+  const server = withCatalog();
+  const page = await open(browser, server);
+  server.failing.set("catalogGet", new Error("down"));
+  const last = page.locator(".browse-list").getByText("Dinner 39");
+  await last.scrollIntoViewIfNeeded();
+  await last.click();
+  const again = button(page, "Try again");
+  await again.waitFor();
+  ok((await page.locator(".detail-screen").count()) === 0, "R9 a recipe with no ingredients or steps is not opened");
+  ok(await page.getByText("This recipe could not be loaded").isVisible(), "R9 it says it could not be loaded");
+  const box = await again.boundingBox();
+  ok(!!box && box.y >= 0 && box.y < 844, "R9 the message is in sight from the bottom of the list", box);
+  server.failing.clear();
+  await again.click();
+  await page.locator(".detail-screen").getByText("2 cups flour").waitFor();
+  ok((await page.getByText("This recipe could not be loaded").count()) === 0, "R9 Try again opens it and the message goes");
+  await page.context().close();
+});
+
 await browser.close();
 if (failed.length) {
   console.error(`screens.browser.test: ${failed.length} failed, ${pass} passed`);

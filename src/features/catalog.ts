@@ -81,7 +81,8 @@ export async function ensureCatalogLoaded(force = false): Promise<boolean> {
 
 /**
  * A recipe with its full body. The list payload omits ingredients/instructions,
- * so this fetches them on first open and memoizes for the session.
+ * so this fetches them on first open and memoizes for the session. Throws, in
+ * words for the screen, when they cannot be had: an empty recipe is never shown.
  */
 export async function loadRecipeBody<T extends { id?: string; ingredients: string[]; instructions: string[] }>(
   c: T,
@@ -90,19 +91,20 @@ export async function loadRecipeBody<T extends { id?: string; ingredients: strin
   if (!c.id || (c.ingredients.length > 0 && c.instructions.length > 0)) return c;
   const cached = bodies.get(c.id);
   if (cached) return { ...c, ...cached };
+  let full: CatalogRecipe | null;
   try {
-    const full = await fetchCatalogRecipe(c.id);
-    if (full) {
-      bodies.set(c.id, { ingredients: full.ingredients, instructions: full.instructions });
-      // Patch the in-memory row so subsequent reads are already complete.
-      const i = catalog.findIndex((r) => r.id === c.id);
-      if (i >= 0) catalog[i] = { ...catalog[i]!, ingredients: full.ingredients, instructions: full.instructions };
-      return { ...c, ingredients: full.ingredients, instructions: full.instructions };
-    }
-  } catch {
-    /* leave the row as-is; the detail screen renders what it has */
+    full = await fetchCatalogRecipe(c.id);
+  } catch (e) {
+    console.warn("[recipes] recipe body failed to load:", e);
+    throw new Error("This recipe could not be loaded. Check your connection and try again.");
   }
-  return c;
+  if (!full) throw new Error("That recipe is not available any more.");
+  const body = { ingredients: full.ingredients, instructions: full.instructions };
+  bodies.set(c.id, body);
+  // Patch the in-memory row so subsequent reads are already complete.
+  const i = catalog.findIndex((r) => r.id === c.id);
+  if (i >= 0) catalog[i] = { ...catalog[i]!, ...body };
+  return { ...c, ...body };
 }
 
 /**
