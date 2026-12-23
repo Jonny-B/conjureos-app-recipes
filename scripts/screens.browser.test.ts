@@ -3,7 +3,7 @@
  * What each check guards is in its own name; the pretend ConjureOS and
  * recipes-db are in browserHarness.ts.
  */
-import { FakeServer, launch, open } from "./browserHarness";
+import { FakeServer, launch, open, png } from "./browserHarness";
 
 let pass = 0;
 const failed: string[] = [];
@@ -64,6 +64,32 @@ await flow("the card's fields", async () => {
   ok(server.rows[0]?.servings === 30, "R7 the servings typed on the card are what is saved", server.rows[0]?.servings);
   ok(server.rows[0]?.ingredients[0] === "3 cups oats", "R7 changing the servings leaves the amounts", server.rows[0]?.ingredients);
   ok(page.errors.length === 0, "no page errors", page.errors);
+  await page.context().close();
+});
+
+/** Choose a file through the button that asks for one. */
+async function choose(page: any, press: () => Promise<void>, base64: string): Promise<void> {
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), press()]);
+  await chooser.setFiles({ name: "dish.png", mimeType: "image/png", buffer: Buffer.from(base64, "base64") });
+}
+
+await flow("a see-through picture", async () => {
+  const server = new FakeServer();
+  const page = await open(browser, server);
+  await writeOne(server, page);
+  await choose(page, () => button(page, "Upload a photo").click(), png([0, 0, 0, 0]));
+  await page.locator(".image-picker-preview img").waitFor();
+  const { mediaType, data } = server.log.find((c) => c.action === "uploadImage")!.params.image;
+  const rgb = await page.evaluate(async (src: string) => {
+    const img = new Image();
+    img.src = src;
+    await img.decode();
+    const c = document.createElement("canvas");
+    const ctx = c.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    return [...ctx.getImageData(4, 4, 1, 1).data].slice(0, 3);
+  }, `data:${mediaType};base64,${data}`);
+  ok(rgb.every((v: number) => v > 250), "R15 a see-through picture gets a white background, not black", rgb);
   await page.context().close();
 });
 

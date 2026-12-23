@@ -11,6 +11,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
 import { build } from "esbuild-wasm";
 
 const require = createRequire(import.meta.url);
@@ -203,9 +204,23 @@ export class FakeServer {
   }
 }
 
-/** A 2x2 PNG with a see-through pixel, small enough to write down. */
-export const PNG =
-  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGNgYGD4z4AGmBjQABYxAA0QAQHnxqkVAAAAAElFTkSuQmCC";
+/** A 16x16 PNG of one colour, base64; alpha 0 is see-through. */
+export function png([r, g, b, a]: number[]): string {
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([len, body, crc]);
+  };
+  const head = Buffer.from([0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]);
+  const line = Buffer.concat([Buffer.from([0]), Buffer.concat(Array(16).fill(Buffer.from([r!, g!, b!, a!])))]);
+  const rows = deflateSync(Buffer.concat(Array(16).fill(line)));
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  return Buffer.concat([sig, chunk("IHDR", head), chunk("IDAT", rows), chunk("IEND", Buffer.alloc(0))]).toString("base64");
+}
+const PNG = png([180, 90, 40, 255]);
 
 const PAGE = `
   const call = async (op, ...args) => {
