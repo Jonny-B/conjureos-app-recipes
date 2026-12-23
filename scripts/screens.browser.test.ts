@@ -156,6 +156,12 @@ await flow("after Don't allow", async () => {
   await button(page, "Back").click();
   await page.getByText("My Stew").first().waitFor();
   ok((await said().count()) === 0, "L14 and once it goes through, the reason is gone from the list");
+  await page.locator(".browse-list").getByText("My Stew").click();
+  server.failing.set("markCooked", new Error("timed out"));
+  await button(page, "More actions").click();
+  await button(page, "I made this").click();
+  await page.locator(".action-error").getByText("may have worked").waitFor();
+  ok((await button(page, "Try again").count()) === 0, "nit 3 what may have worked is not offered again");
   await page.context().close();
 });
 

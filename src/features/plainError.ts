@@ -42,6 +42,12 @@ function identityError(raw: string): string | null {
   return null;
 }
 
+const TIMED_OUT = /time(?:d )?out$/i;
+
+export const UNSURE = "That took too long, and may have worked. Check before you try again.";
+/** No answer came back in time, so what was asked for may have happened. */
+export const mayHaveWorked = (e: unknown): boolean => TIMED_OUT.test(e instanceof Error ? e.message : String(e ?? ""));
+
 export function plainError(e: unknown): string {
   // The kernel puts a code in front of some of its sentences ("ai_consent_denied: ...").
   const raw = (e instanceof Error ? e.message : String(e ?? "")).replace(/^[a-z]+(?:_[a-z]+)+:\s+/, "");
@@ -57,7 +63,7 @@ export function plainError(e: unknown): string {
   }
   if (code && BY_CODE[code]) return BY_CODE[code]!;
   if (/Failed to fetch|NetworkError/i.test(raw)) return UNREACHABLE;
-  if (/time(?:d )?out$/i.test(raw)) return "That took too long. Try again.";
+  if (TIMED_OUT.test(raw)) return "That took too long. Try again.";
   const status = /HTTP\s*(\d{3})/i.exec(raw)?.[1];
   if (status === "401") return "Sign in to ConjureOS to do that.";
   if (status === "403") return "You are not allowed to do that.";

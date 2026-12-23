@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef } from "react";
 import { Icon } from "../icons";
-import { plainError } from "../features/plainError";
+import { mayHaveWorked, plainError, UNSURE } from "../features/plainError";
 
 /**
  * The app's one way of telling a user a thing they asked for did not happen.
@@ -25,10 +25,11 @@ export function useActionError(): {
   clear: () => void;
   /** Run a mutation; on failure surface the message instead of swallowing it. */
   run: (fn: () => Promise<unknown>) => Promise<void>;
-  /** Does what failed over. */
-  retry: () => void;
+  /** Does what failed over. Absent when it may have worked: twice is two copies. */
+  retry?: () => void;
 } {
   const [error, setError] = useState<string | null>(null);
+  const [unsure, setUnsure] = useState(false);
   const failed = useRef<() => Promise<unknown>>();
   const clear = useCallback(() => setError(null), []);
   const run = useCallback(async (fn: () => Promise<unknown>) => {
@@ -37,13 +38,14 @@ export function useActionError(): {
       await fn();
     } catch (e) {
       failed.current = fn;
-      setError(errText(e));
+      setUnsure(mayHaveWorked(e));
+      setError(mayHaveWorked(e) ? UNSURE : errText(e));
     }
   }, []);
   const retry = useCallback(() => {
     if (failed.current) void run(failed.current);
   }, [run]);
-  return { error, clear, run, retry };
+  return { error, clear, run, retry: unsure ? undefined : retry };
 }
 
 /** A load that failed: what is missing, why, and Try again. Stays until it works. */

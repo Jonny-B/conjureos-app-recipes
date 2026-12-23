@@ -8,7 +8,7 @@ import { ImagePicker } from "./ImagePicker";
 import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
 import { Icon } from "../icons";
 import { refusalFrom, type RecipeRefusal } from "../features/refusal";
-import { plainError } from "../features/plainError";
+import { mayHaveWorked, plainError, UNSURE } from "../features/plainError";
 import { RECIPE_LIMITS, servingsFrom } from "../features/recipeLimits";
 import { withServings } from "../features/scaling";
 
@@ -160,8 +160,10 @@ export function RecipeEditor({
         // A field with no place on this card still gets its line, in the banner.
         if (!SLOT_FIELDS.has(r.field)) setError(r.line);
       } else {
-        setError(plainError(e));
-        setFailed("save");
+        // A new recipe saved twice is two; an edit saved twice is the same edit.
+        const unsure = !savedId && mayHaveWorked(e);
+        setError(unsure ? UNSURE : plainError(e));
+        setFailed(unsure ? null : "save");
       }
     } finally {
       setBusy(null);
@@ -344,7 +346,7 @@ function EditablePreview({
                   value={ing}
                   onCommit={(v) => setIngredient(j, v)}
                   maxLength={RECIPE_LIMITS.ingredient}
-                  placeholder="An ingredient, such as 2 cups flour"
+                  placeholder="Such as 2 cups flour"
                 />
                 <button className="icon-btn line-remove" onClick={() => removeIngredient(j)} title="Delete" aria-label="Delete ingredient">
                   <Icon name="trash-can" />
