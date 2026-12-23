@@ -33,7 +33,18 @@ ok(!/HTTP|\{|error"/.test(plainError(kernel)), "kernel text is not shown");
 ok(/photo limit/.test(plainError(kernel)), "quota code has its own line");
 ok(/removed/.test(plainError(new Error('Remote action failed (HTTP 403): {"error":"banned"}'))), "banned has its own line");
 ok(!/HTTP/.test(plainError(new Error("Remote action failed (HTTP 500): boom"))), "unknown status is generic");
+// Bug hunt D8 R17: a sentence the kernel puts a code in front of, and its timeouts.
+ok(
+  plainError(new Error("ai_consent_denied: Recipes may not send photos to an AI. Change this in Settings, App permissions.")) ===
+    "Recipes may not send photos to an AI. Change this in Settings, App permissions.",
+  "a refused photo question reads as its sentence, without the code",
+);
+ok(/^Recipes may send photos/.test(plainError(new Error("ai_consent_late: Recipes may send photos to an AI, but the answer came late. Send it again."))), "so does a late yes");
+for (const m of ["actions.invoke timeout", "ai.complete timeout", "timed out"]) {
+  ok(plainError(new Error(m)) === "That took too long. Try again.", `"${m}" is not shown as it is`);
+}
 console.warn = warn;
+ok(plainError(new Error("Note: this has no title.")) === "Note: this has no title.", "an ordinary sentence with a colon is left alone");
 ok(plainError(new Error("Give the recipe a title first.")) === "Give the recipe a title first.", "plain sentence passes through");
 
 // 1. the footer of a saved recipe does not print its internal id.

@@ -20,9 +20,10 @@ const BY_CODE: Record<string, string> = {
 const GENERIC = "Something went wrong. Try again.";
 
 export function plainError(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e ?? "");
+  // The kernel puts a code in front of some of its sentences ("ai_consent_denied: ...").
+  const raw = (e instanceof Error ? e.message : String(e ?? "")).replace(/^[a-z]+(?:_[a-z]+)+:\s+/, "");
   const code = serverErrorCode(e);
-  const looksRaw = /HTTP\s*\d{3}|Remote action failed|[{}]|"error"|^TypeError|Failed to fetch|NetworkError|unknown_action/i.test(raw);
+  const looksRaw = /HTTP\s*\d{3}|Remote action failed|[{}]|"error"|^TypeError|Failed to fetch|NetworkError|unknown_action|^timed out$|^[\w.]+ timeout$/i.test(raw);
   if (!looksRaw && raw.trim()) return raw;
   try {
     console.warn("[recipes] request failed:", raw);
@@ -31,6 +32,7 @@ export function plainError(e: unknown): string {
   }
   if (code && BY_CODE[code]) return BY_CODE[code]!;
   if (/Failed to fetch|NetworkError/i.test(raw)) return "Could not reach Recipes. Check your connection and try again.";
+  if (/time(?:d )?out$/i.test(raw)) return "That took too long. Try again.";
   const status = /HTTP\s*(\d{3})/i.exec(raw)?.[1];
   if (status === "401") return "Sign in to ConjureOS to do that.";
   if (status === "403") return "You are not allowed to do that.";
