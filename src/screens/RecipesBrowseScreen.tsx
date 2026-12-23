@@ -292,7 +292,10 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook,
           onImageChanged={(patch) => {
             if (resolvedSelected.kind === "catalog") {
               patchCatalogRecipe(resolvedSelected.id, patch);
-              setSelected({ ...resolvedSelected, recipe: { ...resolvedSelected.recipe, ...patch } });
+              // Not when the recipe has been left: a photo can land a minute later.
+              setSelected((cur) =>
+                cur?.kind === "catalog" && cur.id === resolvedSelected.id ? { ...cur, recipe: { ...cur.recipe, ...patch } } : cur,
+              );
             } else {
               setSaved((prev) => prev.map((r) => (r.path === resolvedSelected.recipe.path ? { ...r, ...patch } : r)));
             }

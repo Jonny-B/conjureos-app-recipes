@@ -1,9 +1,9 @@
 /**
  * What the app asks and tells recipes-db about a recipe's photo (bug hunt D8
- * R1, R4, R11, R14). The buttons themselves are in screens.browser.test.ts.
+ * R1, R4, R11, R14 and review M2). The buttons themselves are in screens.browser.test.ts.
  * Plain tsx; the bridge is stubbed.
  */
-import { addRecipe, updateRecipe } from "../src/bridge/recipesApi";
+import { addRecipe, publishChefRecipe, setOwnRecipeImage, updateRecipe } from "../src/bridge/recipesApi";
 import { registerActions } from "../src/bridge/actions";
 import { generateRecipePhoto, isAiPhotoUrl } from "../src/features/aiPhoto";
 
@@ -64,9 +64,25 @@ async function main(): Promise<void> {
 
   // R11: an update says so when the photo was taken off, and nothing when it was not touched.
   calls = [];
-  await updateRecipe("r1", { ...recipe, imageUrl: "" });
-  await updateRecipe("r1", recipe);
-  ok(calls[0]!.recipe!.imageUrl === "" && !("imageUrl" in calls[1]!.recipe!), "taking a photo off reaches the server", calls);
+  await setOwnRecipeImage("r1", recipe, { url: null, was: `${IMG}mine.jpg` });
+  ok(calls[0]!.recipe!.imageUrl === null && calls[0]!.recipe!.imageWas === `${IMG}mine.jpg`, "taking a photo off names the one meant", calls);
+
+  // Review M2: a screen that changed only the words says nothing about the photo it happens to hold.
+  calls = [];
+  const holding = { ...recipe, imageUrl: `${IMG}old.jpg`, imageOriginal: `${IMG}older.jpg` };
+  await updateRecipe("r1", holding);
+  await publishChefRecipe(holding, "r1");
+  ok(calls.every((c) => !("imageUrl" in c.recipe!) && !("imageOriginal" in c.recipe!)), "M2 a save of the words leaves the photo out", calls);
+  calls = [];
+  const change = { url: `${IMG}ai-2.jpg`, original: `${IMG}mine.jpg`, was: undefined };
+  await updateRecipe("r1", holding, change);
+  await publishChefRecipe(holding, "r1", change);
+  await publishChefRecipe(holding);
+  ok(
+    calls.slice(0, 2).every((c) => c.recipe!.imageUrl === change.url && c.recipe!.imageOriginal === change.original && c.recipe!.imageWas === ""),
+    "M2 a changed photo goes with the one it replaces", calls,
+  );
+  ok(calls[2]!.recipe!.imageUrl === holding.imageUrl && calls[2]!.recipe!.imageOriginal === holding.imageOriginal, "a new post has its photo", calls[2]);
 
   // The kept photo is this person's, not something to hand to other apps.
   await registerActions();

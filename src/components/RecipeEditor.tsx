@@ -1,8 +1,8 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent, type MouseEvent } from "react";
 import type { Recipe, SavedRecipe } from "../types";
 import { reviewRecipe } from "../features/customRecipe";
 import { saveRecipe } from "../features/storage";
-import { publishChefRecipe, recipeIdFromPath, updateRecipe } from "../bridge/recipesApi";
+import { PHOTO_MOVED, publishChefRecipe, recipeIdFromPath, updateRecipe } from "../bridge/recipesApi";
 import { ImagePicker } from "./ImagePicker";
 import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
 import { Icon } from "../icons";
@@ -29,6 +29,13 @@ export function FieldLine({ refusal, fields }: { refusal: RecipeRefusal | null; 
     </p>
   );
 }
+
+/** The recipe without the lines that were added and never written. */
+const withoutBlanks = (r: Recipe): Recipe => ({
+  ...r,
+  ingredients: r.ingredients.filter(Boolean),
+  instructions: r.instructions.filter(Boolean),
+});
 
 /**
  * Editable recipe card with save. Seeded from one Recipe (from the
@@ -68,6 +75,8 @@ export function RecipeEditor({
   const [image, setImage] = useState<string | undefined>(initial.imageUrl);
   // The real photo kept under an AI version of it.
   const [original, setOriginal] = useState<string | undefined>(initial.imageOriginal);
+  // The photo the recipe was last saved with, as far as this card knows.
+  const [savedImage, setSavedImage] = useState(editId ? initial.imageUrl : undefined);
   const [photoBusy, setPhotoBusy] = useState(false);
   // Once saved, a save is an update of the same recipe.
   const [savedId, setSavedId] = useState(editId);
@@ -95,7 +104,7 @@ export function RecipeEditor({
     setError(null);
     setBusy("tidying");
     try {
-      const cleaned = await reviewRecipe(recipe);
+      const cleaned = await reviewRecipe(withoutBlanks(recipe));
       setRecipe(cleaned);
       setDirty(false);
       setSaved(false);
@@ -116,18 +125,25 @@ export function RecipeEditor({
     setRefusal(null);
     setBusy("saving");
     try {
-      const photo = { imageUrl: image, imageOriginal: original };
+      const words = withoutBlanks(recipe);
+      const withPhoto = { ...words, imageUrl: image, imageOriginal: original };
+      // Only a photo changed on this card is sent. Another screen may have changed it since.
+      const photo = image === savedImage ? undefined : { url: image, original, was: savedImage };
       let done: SavedRecipe;
       if (chefMode) {
-        done = await publishChefRecipe({ ...recipe, blog: blog.trim() || undefined, ...photo }, savedId);
+        done = await publishChefRecipe({ ...withPhoto, blog: blog.trim() || undefined }, savedId, photo);
         onPublished?.();
       } else if (savedId) {
-        // An update leaves out what is undefined; "" is what takes a photo off.
-        done = await updateRecipe(savedId, { ...recipe, ...photo, imageUrl: image ?? "" });
+        done = await updateRecipe(savedId, words, photo);
       } else {
-        done = await saveRecipe({ ...recipe, ...photo });
+        done = await saveRecipe(withPhoto);
       }
+      setRecipe(words);
       setSavedId(recipeIdFromPath(done.path));
+      setImage(done.imageUrl);
+      setOriginal(done.imageOriginal);
+      setSavedImage(done.imageUrl);
+      if (photo && done.imageUrl !== image) setError(PHOTO_MOVED);
       setSavedOnce(true);
       setSaved(true);
       setDirty(false);
@@ -175,6 +191,8 @@ export function RecipeEditor({
         }}
         image={image}
         original={original}
+        savedId={savedId}
+        savedImage={savedImage}
         onImageChange={(v, o) => {
           setRefusal(null);
           setSaved(false);
@@ -206,6 +224,8 @@ interface PreviewProps {
   onBlogChange: (v: string) => void;
   image: string | undefined;
   original: string | undefined;
+  savedId: string | undefined;
+  savedImage: string | undefined;
   onImageChange: (v: string | undefined, original: string | undefined) => void;
   onPhotoBusy: (busy: boolean) => void;
   refusal: RecipeRefusal | null;
@@ -229,6 +249,8 @@ function EditablePreview({
   onBlogChange,
   image,
   original,
+  savedId,
+  savedImage,
   onImageChange,
   onPhotoBusy,
   refusal,
@@ -249,13 +271,18 @@ function EditablePreview({
     onEdit((r) => ({ ...r, ingredients: r.ingredients.map((x, j) => (j === i ? v : x)) }));
   const removeIngredient = (i: number) =>
     onEdit((r) => ({ ...r, ingredients: r.ingredients.filter((_, j) => j !== i) }));
-  const addIngredient = () => onEdit((r) => ({ ...r, ingredients: [...r.ingredients, "new ingredient"] }));
 
   const setInstruction = (i: number, v: string) =>
     onEdit((r) => ({ ...r, instructions: r.instructions.map((x, j) => (j === i ? v : x)) }));
   const removeInstruction = (i: number) =>
     onEdit((r) => ({ ...r, instructions: r.instructions.filter((_, j) => j !== i) }));
-  const addInstruction = () => onEdit((r) => ({ ...r, instructions: [...r.instructions, "new step"] }));
+
+  /** An empty line to type in, or the one still waiting to be written. */
+  const addLine = (to: "ingredients" | "instructions") => (e: MouseEvent<HTMLElement>) => {
+    const waiting = e.currentTarget.parentElement?.querySelector<HTMLElement>("[data-blank]");
+    if (waiting) waiting.focus();
+    else onEdit((r) => ({ ...r, [to]: [...r[to], ""] }));
+  };
 
   return (
     <article className="recipe-card recipe-card--static">
@@ -289,6 +316,8 @@ function EditablePreview({
         <ImagePicker
           value={image}
           original={original}
+          recipeId={savedId}
+          savedUrl={savedImage}
           onChange={onImageChange}
           onBusy={onPhotoBusy}
           disabled={busy === "saving"}
@@ -308,19 +337,24 @@ function EditablePreview({
         <ul className={editing ? "edit-list" : undefined}>
           {recipe.ingredients.map((ing, j) =>
             editing ? (
-              <li key={j} className="edit-line">
-                <EditableText value={ing} onCommit={(v) => setIngredient(j, v)} maxLength={RECIPE_LIMITS.ingredient} />
+              <li key={ing ? j : `new-${j}`} className="edit-line">
+                <EditableText
+                  value={ing}
+                  onCommit={(v) => setIngredient(j, v)}
+                  maxLength={RECIPE_LIMITS.ingredient}
+                  placeholder="An ingredient, such as 2 cups flour"
+                />
                 <button className="icon-btn line-remove" onClick={() => removeIngredient(j)} title="Delete" aria-label="Delete ingredient">
                   <Icon name="trash-can" />
                 </button>
               </li>
             ) : (
-              <li key={j}>{ing}</li>
+              ing && <li key={j}>{ing}</li>
             ),
           )}
         </ul>
         {editing && (
-          <button className="add-line-btn" onClick={addIngredient}>+ Add ingredient</button>
+          <button className="add-line-btn" onClick={addLine("ingredients")}>+ Add ingredient</button>
         )}
         <FieldLine refusal={refusal} fields={["ingredients"]} />
       </section>
@@ -330,19 +364,25 @@ function EditablePreview({
         <ol className={editing ? "edit-list" : undefined}>
           {recipe.instructions.map((step, j) =>
             editing ? (
-              <li key={j} className="edit-line">
-                <EditableText value={step} onCommit={(v) => setInstruction(j, v)} maxLength={RECIPE_LIMITS.step} multiline />
+              <li key={step ? j : `new-${j}`} className="edit-line">
+                <EditableText
+                  value={step}
+                  onCommit={(v) => setInstruction(j, v)}
+                  maxLength={RECIPE_LIMITS.step}
+                  placeholder="What to do next"
+                  multiline
+                />
                 <button className="icon-btn line-remove" onClick={() => removeInstruction(j)} title="Delete" aria-label="Delete step">
                   <Icon name="trash-can" />
                 </button>
               </li>
             ) : (
-              <li key={j}>{step}</li>
+              step && <li key={j}>{step}</li>
             ),
           )}
         </ol>
         {editing && (
-          <button className="add-line-btn" onClick={addInstruction}>+ Add step</button>
+          <button className="add-line-btn" onClick={addLine("instructions")}>+ Add step</button>
         )}
         <FieldLine refusal={refusal} fields={["instructions"]} />
       </section>
@@ -381,7 +421,14 @@ function EditablePreview({
           </>
         ) : (
           <>
-            <button className="btn secondary" onClick={() => setEditing((v) => !v)} disabled={busy !== null}>
+            <button
+              className="btn secondary"
+              onClick={() => {
+                if (editMode && [...recipe.ingredients, ...recipe.instructions].includes("")) onEdit(withoutBlanks);
+                setEditing((v) => !v);
+              }}
+              disabled={busy !== null}
+            >
               <Icon name={editMode ? "check" : "pen"} />
               {editMode ? "Done editing" : "Edit"}
             </button>
@@ -424,6 +471,8 @@ interface EditableTextProps {
   value: string;
   onCommit: (v: string) => void;
   maxLength: number;
+  /** For a line that starts out empty: it is an open field until something is written. */
+  placeholder?: string;
   multiline?: boolean;
 }
 
@@ -460,7 +509,7 @@ function ServingsField({ value, onCommit }: { value: number; onCommit: (n: numbe
  * Escape cancels. An empty or unchanged value is discarded so a stray click
  * can't blank a line.
  */
-function EditableText({ value, onCommit, maxLength, multiline }: EditableTextProps) {
+function EditableText({ value, onCommit, maxLength, placeholder, multiline }: EditableTextProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
 
@@ -475,7 +524,8 @@ function EditableText({ value, onCommit, maxLength, multiline }: EditableTextPro
   };
   const cancel = () => setEditing(false);
 
-  if (editing) {
+  if (editing || !value) {
+    const blank = value ? {} : { placeholder, "aria-label": placeholder, "data-blank": true };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -488,6 +538,7 @@ function EditableText({ value, onCommit, maxLength, multiline }: EditableTextPro
     if (multiline) {
       return (
         <textarea
+          {...blank}
           className="inline-edit"
           autoFocus
           rows={2}
@@ -501,6 +552,7 @@ function EditableText({ value, onCommit, maxLength, multiline }: EditableTextPro
     }
     return (
       <input
+        {...blank}
         className="inline-edit"
         type="text"
         autoFocus

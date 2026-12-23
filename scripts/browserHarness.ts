@@ -13,6 +13,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 import { build } from "esbuild-wasm";
+import { TERMS_VERSION } from "../src/features/terms";
 
 const require = createRequire(import.meta.url);
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -96,6 +97,9 @@ export interface Row {
 const isAi = (url: string | null) => !!url && /\/ai-[^/]+$/.test(url);
 const refusal = (status: number, error: string) => new Error(`Remote action failed (HTTP ${status}): {"error":"${error}"}`);
 
+/** What ConjureOS says itself, before anything is sent: its sentence and its code. */
+export const kernelError = (code: string, message: string) => Object.assign(new Error(message), { code });
+
 /** Keeps the rules recipes-db keeps about whose photo is held and which are deleted. */
 export class FakeServer {
   rows: Row[] = [];
@@ -104,7 +108,7 @@ export class FakeServer {
   /** What the app asked for, in order. */
   log: { action: string; params: Any }[] = [];
   aiCalls: string[] = [];
-  terms: string | null = "2026-10-01";
+  terms: string | null = TERMS_VERSION;
   role = "user";
   room = true;
   /** Accounts that have opened Recipes, newest first; test accounts are left out of what an admin sees. */
@@ -136,10 +140,14 @@ export class FakeServer {
     const mine = r.owner === ME;
     return { ...r, mine, imageAi: isAi(r.imageUrl), imageCredit: null, imageOriginal: mine ? r.imageOriginal : undefined };
   }
-  private setPhoto(r: Row, next: string | null, claimed: string | null) {
+  /** Also what a second device does. `was` is the photo a removal means to take off. */
+  setPhoto(r: Row, next: string | null, claimed: string | null = null, was?: string) {
     const current = r.imageUrl;
     const held = r.imageOriginal;
-    if (next === current && !claimed) return;
+    const gone = (u: string | null) => !!u && u !== current && u !== held && !this.images.has(u);
+    if ((next === current && !claimed) || gone(next)) return;
+    if (!next && current && was !== undefined && was !== current) return;
+    if (gone(claimed)) claimed = null;
     const original = next && next !== held && isAi(next) ? claimed ?? held ?? (isAi(current) ? null : current) : null;
     r.imageUrl = next;
     r.imageOriginal = original;
@@ -160,9 +168,9 @@ export class FakeServer {
       return r;
     };
     const put = (r: Row) => {
-      const { imageUrl, imageOriginal, ...rest } = params.recipe;
+      const { imageUrl, imageOriginal, imageWas, ...rest } = params.recipe;
       Object.assign(r, rest);
-      if (imageUrl !== undefined) this.setPhoto(r, imageUrl || null, imageOriginal ?? null);
+      if (imageUrl !== undefined) this.setPhoto(r, imageUrl || null, imageOriginal ?? null, imageWas);
       return { recipe: this.api(r) };
     };
     switch (action) {
@@ -202,6 +210,17 @@ export class FakeServer {
         this.setPhoto(r, params.url, null);
         return { recipe: { ...this.api(r), imageOriginal: r.imageOriginal } };
       }
+      case "adminRemoveRecipeImage": {
+        const r = this.rows.find((x) => x.id === params.id)!;
+        this.setPhoto(r, null, null, params.imageWas);
+        return { recipe: { ...this.api(r), imageOriginal: r.imageOriginal } };
+      }
+      case "adminPurgeUserContent":
+        return { recipesDeleted: 0, imagesRemoved: 4, imagesKept: 2 };
+      case "markCooked":
+        return { recipe: this.api(Object.assign(one(), { madeCount: one().madeCount as number + 1, lastMadeAt: "2026-12-02T00:00:00Z" })) };
+      case "listBlocked":
+        return { blocked: [] };
       default:
         throw refusal(400, "unknown_action");
     }
@@ -244,7 +263,7 @@ const PNG = png([180, 90, 40, 255]);
 const PAGE = `
   const call = async (op, ...args) => {
     const r = await window.__host(op, args);
-    if (r && r.failed) throw new Error(r.failed);
+    if (r && r.failed) throw Object.assign(new Error(r.failed), r.code ? { code: r.code } : {});
     return r ? r.value : undefined;
   };
   const files = new Map(JSON.parse(sessionStorage.files || "[]"));
@@ -318,7 +337,7 @@ async function context(browser: Any, server: FakeServer, { width = 390, height =
       if (bad) throw bad;
       return { value: server.aiAnswer };
     } catch (e) {
-      return { failed: (e as Error).message };
+      return { failed: (e as Error).message, code: (e as { code?: string }).code };
     }
   });
   await context.addInitScript({ content: PAGE });

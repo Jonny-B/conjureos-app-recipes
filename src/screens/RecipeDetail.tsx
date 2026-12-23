@@ -3,7 +3,7 @@ import type { FeedRecipe, Recipe, SavedRecipe } from "../types";
 import { formatStrip } from "../features/nutrition";
 import { safeHref, hrefHost } from "../features/safeUrl";
 import { UnsavedPhoto, costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
-import { adminRemoveRecipeImage, adminSetRecipeImage, recipeIdFromPath, setOwnRecipeImage } from "../bridge/recipesApi";
+import { PHOTO_MOVED, adminRemoveRecipeImage, adminSetRecipeImage, recipeIdFromPath, setOwnRecipeImage } from "../bridge/recipesApi";
 import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
 import { categoryOf } from "../features/recipeLook";
 import { RecipePlate } from "../components/RecipePlate";
@@ -114,19 +114,22 @@ export function RecipeDetail({
     subject: () => ({ recipe, category }),
     original: recipe.imageOriginal,
     recipeId: recipeDbId,
-    apply: async (url, ai) => {
-      if (url === null) {
-        if (feed.kind === "saved") await setOwnRecipeImage(recipeDbId, recipe, null);
-        else await adminRemoveRecipeImage(recipeDbId);
-        onImageChanged?.({ imageUrl: undefined, imageAi: false, imageCredit: undefined, imageOriginal: undefined });
-        return;
-      }
-      const imageOriginal =
+    apply: async (url) => {
+      const was = recipe.imageUrl;
+      const now =
         feed.kind === "saved"
-          ? (await setOwnRecipeImage(recipeDbId, recipe, url)).imageOriginal
-          : ((await adminSetRecipeImage(recipeDbId, url)) ?? undefined);
-      // A credit belongs to the photo it came with; a new photo has none.
-      onImageChanged?.({ imageUrl: url, imageAi: ai, imageCredit: undefined, imageOriginal });
+          ? await setOwnRecipeImage(recipeDbId, recipe, { url, was })
+          : url === null
+            ? await adminRemoveRecipeImage(recipeDbId, was)
+            : await adminSetRecipeImage(recipeDbId, url);
+      // The photo it has now, which is another one when a second screen changed it since.
+      onImageChanged?.({
+        imageUrl: now.imageUrl ?? undefined,
+        imageAi: now.imageAi,
+        imageCredit: now.imageCredit ?? undefined,
+        imageOriginal: now.imageOriginal ?? undefined,
+      });
+      if ((now.imageUrl ?? null) !== url) throw new Error(PHOTO_MOVED);
     },
   });
   const photoBusy = photo.busy;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  PHOTO_MOVED,
   adminBanUser,
   adminDeleteRecipe,
   adminListRecipes,
@@ -12,6 +13,7 @@ import {
   type AppRole,
   type AppUser,
   type ModRecipe,
+  type Purged,
 } from "../bridge/recipesApi";
 import { Dropdown, type DropdownOption } from "../components/Dropdown";
 import { UnsavedPhoto, costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
@@ -254,10 +256,8 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
                         const r = await adminBanUser(u.userId, opts);
                         replace(r.user);
                         setNotice(
-                          `Banned ${u.email ?? "user"} from Recipes` +
-                            (opts.deleteRecipes || opts.deleteImages
-                              ? ` — ${r.recipesDeleted} recipe(s) and ${r.imagesRemoved} image file(s) deleted.`
-                              : "."),
+                          `Banned ${u.email ?? "user"} from Recipes.` +
+                            (opts.deleteRecipes || opts.deleteImages ? ` ${purgedText(r)}` : ""),
                         );
                         setOpen(null);
                       })
@@ -271,7 +271,7 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
                     onPurge={(what) =>
                       run(u, async () => {
                         const r = await adminPurgeUserContent(u.userId, what);
-                        setNotice(`Deleted ${r.recipesDeleted} recipe(s) and ${r.imagesRemoved} image file(s).`);
+                        setNotice(purgedText(r));
                         setOpen(null);
                       })
                     }
@@ -292,6 +292,10 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
     </>
   );
 }
+
+const purgedText = (r: Purged): string =>
+  `Deleted ${r.recipesDeleted} recipe(s) and ${r.imagesRemoved} image file(s).` +
+  (r.imagesKept ? ` ${r.imagesKept} image file(s) were kept, because other people's recipes show them.` : "");
 
 /**
  * The per-user actions, behind a ••• so a slip of the finger can't ban
@@ -595,14 +599,10 @@ function AdminPhotoActions({
     subject: () => ({ recipe: { title: r.title, ingredients: r.ingredients }, category: r.category }),
     original: r.imageOriginal,
     recipeId: r.id,
-    apply: async (url, ai) => {
-      if (url === null) {
-        await adminRemoveRecipeImage(r.id);
-        onChanged({ imageUrl: null, imageAi: false, imageCredit: null, imageOriginal: null });
-      } else {
-        const imageOriginal = await adminSetRecipeImage(r.id, url);
-        onChanged({ imageUrl: url, imageAi: ai, imageCredit: null, imageOriginal });
-      }
+    apply: async (url) => {
+      const now = url === null ? await adminRemoveRecipeImage(r.id, r.imageUrl) : await adminSetRecipeImage(r.id, url);
+      onChanged(now);
+      if (now.imageUrl !== url) throw new Error(PHOTO_MOVED);
     },
   });
   const off = disabled || photo.busy !== null;

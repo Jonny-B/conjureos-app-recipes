@@ -216,7 +216,7 @@ await flow("a paid photo that could not be uploaded", async () => {
   await writeOne(server, page);
   server.failing.set("uploadImage", DOWN);
   await button(page, /^Generate with AI/).click();
-  const again = button(page, "Try saving it again");
+  const again = button(page, "Add it to the recipe");
   await again.waitFor();
   ok(server.aiCalls.filter((c) => c === "generate").length === 1, "one photo was paid for");
   await again.click();
@@ -242,11 +242,11 @@ await flow("a paid photo on a saved recipe", async () => {
   server.failing.set("update", DOWN);
   await button(page, "More actions").click();
   await button(page, /^Generate AI photo/).click();
-  await button(page, "Try saving it again").waitFor();
+  await button(page, "Add it to the recipe").waitFor();
   await button(page, /^Back/).click();
   server.failing.clear();
   await page.locator(".browse-list").getByText("Plain Rice").click();
-  await button(page, "Try saving it again").click();
+  await button(page, "Add it to the recipe").click();
   await page.locator(".recipe-cover img").waitFor();
   ok(!!server.rows[0]!.imageUrl && count(server, "uploadImage") === 1, "R4 it is still offered after leaving the recipe, and uploaded once", count(server, "uploadImage"));
   await page.context().close();
@@ -295,6 +295,201 @@ await flow("a photo enhanced before the first save", async () => {
   await page.context().close();
 });
 
+/** Write a recipe, save it, and leave the card open, ready to be changed. */
+async function writeAndSave(server: FakeServer, page: any): Promise<void> {
+  await writeOne(server, page);
+  await button(page, "Edit").click();
+  await button(page, "Save recipe").click();
+  await page.getByText("Saved to your Recipes").waitFor();
+}
+const changeTitle = async (page: any, to: string) => {
+  await page.locator(".recipe-card h3 .editable").click();
+  await page.locator("input.inline-edit[type=text]").fill(to);
+  await page.keyboard.press("Enter");
+};
+const paidFor = (server: FakeServer) => server.aiCalls.filter((c) => c !== "complete").length;
+
+await flow("a card left open while the phone adds a photo", async () => {
+  const server = new FakeServer();
+  const page = await open(browser, server);
+  await writeAndSave(server, page);
+  const row = server.rows[0]!;
+  const phone = server.photo("phone.jpg");
+  server.setPhoto(row, phone);
+  await changeTitle(page, "Better Cookies");
+  await button(page, "Save changes").click();
+  await page.getByText("Saved to your Recipes").waitFor();
+  ok(row.title === "Better Cookies" && row.imageUrl === phone && server.images.has(phone), "M2 saving the title leaves the phone's photo", row);
+  ok((await page.locator(".image-picker-preview img").getAttribute("src")) === phone, "M2 and the card then shows it");
+
+  // The phone replaces it again, and this card takes off the photo it was showing.
+  const newer = server.photo("newer.jpg");
+  server.setPhoto(row, newer);
+  await button(page, "Remove").click();
+  await button(page, "Save changes").click();
+  await page.getByText("changed on another screen").waitFor();
+  ok(row.imageUrl === newer && server.images.has(newer), "M2 a photo this card never showed is not taken off", row);
+  ok((await page.locator(".image-picker-preview img").getAttribute("src")) === newer, "M2 and it is shown");
+  await page.context().close();
+});
+
+await flow("a chef post open in two places", async () => {
+  const server = new FakeServer();
+  server.role = "chef";
+  const row = server.row({ title: "My Stew", chefFeatured: true });
+  const page = await open(browser, server);
+  await page.getByRole("button", { name: "Studio" }).click();
+  await page.locator(".studio-screen").getByText("My Stew").click();
+  await page.locator(".recipe-card h3").waitFor();
+  const newer = server.photo("newer.jpg");
+  server.setPhoto(row, newer);
+  await button(page, "Edit").click();
+  await changeTitle(page, "Our Stew");
+  await button(page, "Update recipe").click();
+  await page.getByText("Published as Chef Payson").waitFor();
+  ok(row.title === "Our Stew" && row.imageUrl === newer && server.images.has(newer), "M2 the chef's stale card leaves the newer photo", row);
+  await page.context().close();
+});
+
+await flow("use my original on a screen left behind", async () => {
+  const server = new FakeServer();
+  const mine = server.photo("mine.jpg");
+  const row = server.row({ title: "Plain Rice", imageUrl: server.photo("ai-1.jpg"), imageOriginal: mine });
+  const page = await open(browser, server);
+  await page.locator(".browse-list").getByText("Plain Rice").click();
+  const phone = server.photo("phone.jpg");
+  server.setPhoto(row, phone);
+  await button(page, "More actions").click();
+  await button(page, "Use my original photo").click();
+  await page.getByText("changed on another screen").waitFor();
+  ok(row.imageUrl === phone && server.images.has(phone), "M2 the newer photo stays", row);
+  ok((await page.locator(".recipe-cover img").getAttribute("src")) === phone, "M2 and is what the recipe shows");
+
+  const newest = server.photo("newest.jpg");
+  server.setPhoto(row, newest);
+  await button(page, "More actions").click();
+  await button(page, "Remove photo").click();
+  await page.waitForFunction((u: string) => document.querySelector<HTMLImageElement>(".recipe-cover img")?.src === u, newest);
+  ok(row.imageUrl === newest && server.images.has(newest), "M2 nor is a photo taken off that this screen never showed", row);
+  await page.context().close();
+});
+
+await flow("a double tap on Generate", async () => {
+  // The role check at startup failed, so the first tap asks the server again.
+  let server = new FakeServer();
+  server.failing.set("myRole", new Error("down"));
+  let page = await open(browser, server);
+  await writeOne(server, page);
+  server.failing.clear();
+  await button(page, /^Generate with AI/).dblclick();
+  await page.locator(".image-picker-preview img").waitFor();
+  await page.waitForTimeout(300);
+  ok(paidFor(server) === 1, "M4 one photo is paid for", server.aiCalls);
+  await page.context().close();
+
+  // The terms are not accepted yet: one yes makes one photo.
+  server = new FakeServer();
+  server.terms = null;
+  page = await open(browser, server);
+  await writeOne(server, page);
+  await button(page, /^Generate with AI/).evaluate((b: HTMLButtonElement) => (b.click(), b.click()));
+  await button(page, "I accept").click();
+  await page.locator(".image-picker-preview img").waitFor();
+  await page.waitForTimeout(300);
+  ok(paidFor(server) === 1, "M4 one yes to the terms makes one photo", server.aiCalls);
+  await page.context().close();
+});
+
+const backToRecipes = (page: any) => button(page, "Back to recipes").click();
+const openMine = (page: any, title: string) => page.locator(".browse-list").getByText(title).click();
+const addPhoto = (page: any) => button(page, "Add it to the recipe");
+
+await flow("leaving a saved card with a paid photo", async () => {
+  // The upload failed.
+  let server = new FakeServer();
+  let page = await open(browser, server);
+  await writeAndSave(server, page);
+  server.failing.set("uploadImage", DOWN);
+  await button(page, /^Generate with AI/).click();
+  await addPhoto(page).waitFor();
+  await backToRecipes(page);
+  server.failing.clear();
+  await openMine(page, "Oat Cookies");
+  await addPhoto(page).click();
+  await page.locator(".recipe-cover img").waitFor();
+  ok(!!server.rows[0]!.imageUrl && paidFor(server) === 1, "S1 a photo that failed to upload is offered on the recipe", server.aiCalls);
+  await page.context().close();
+
+  // Back while it is still being made.
+  server = new FakeServer();
+  page = await open(browser, server);
+  await writeAndSave(server, page);
+  let release = holdAi(server);
+  await button(page, /^Generate with AI/).click();
+  await page.getByText("Generating a photo").waitFor();
+  await backToRecipes(page);
+  release();
+  await openMine(page, "Oat Cookies");
+  await addPhoto(page).click();
+  await page.locator(".recipe-cover img").waitFor();
+  ok(!!server.rows[0]!.imageUrl && paidFor(server) === 1, "S1 so is one that was still being made", server.aiCalls);
+  await page.context().close();
+
+  // It arrived on the card, and the card was left without Save changes.
+  server = new FakeServer();
+  page = await open(browser, server);
+  await writeAndSave(server, page);
+  await button(page, /^Generate with AI/).click();
+  await page.locator(".image-picker-preview img").waitFor();
+  ok((await addPhoto(page).count()) === 0, "S1 on the card there is nothing to add");
+  await backToRecipes(page);
+  await openMine(page, "Oat Cookies");
+  await addPhoto(page).click();
+  await page.locator(".recipe-cover img").waitFor();
+  ok(!!server.rows[0]!.imageUrl && paidFor(server) === 1 && count(server, "uploadImage") === 1, "S1 and one the card was left with", server.rows[0]);
+  await page.context().close();
+
+  // Saved with the card, there is nothing left to offer.
+  server = new FakeServer();
+  page = await open(browser, server);
+  await writeAndSave(server, page);
+  await button(page, /^Generate with AI/).click();
+  await page.locator(".image-picker-preview img").waitFor();
+  await button(page, "Save changes").click();
+  await page.getByText("Saved to your Recipes").waitFor();
+  await backToRecipes(page);
+  await openMine(page, "Oat Cookies");
+  await page.locator(".recipe-cover img").waitFor();
+  ok((await addPhoto(page).count()) === 0, "S1 a saved one is not offered again");
+  await page.context().close();
+});
+
+await flow("leaving a recipe while its photo is made", async () => {
+  const server = new FakeServer();
+  server.row({ title: "Plain Rice" });
+  server.row({ title: "Red Beans" });
+  const page = await open(browser, server);
+  await openMine(page, "Plain Rice");
+  const release = holdAi(server);
+  await button(page, "More actions").click();
+  await button(page, /^Generate AI photo/).click();
+  await page.getByText("Generating a photo").waitFor();
+  await button(page, /^Back/).click();
+
+  await openMine(page, "Red Beans");
+  ok((await page.getByText("Generating a photo").count()) === 0, "L18 another recipe is not said to have one");
+  await button(page, /^Back/).click();
+
+  await openMine(page, "Plain Rice");
+  ok(await page.getByText("Generating a photo").isVisible(), "L18 coming back, the recipe says its photo is being made");
+  await button(page, "More actions").click();
+  ok(await button(page, /^Generate AI photo/).isDisabled(), "L18 and does not sell another");
+  release();
+  await page.locator(".recipe-cover img").waitFor();
+  ok(!!server.rows[0]!.imageUrl && paidFor(server) === 1, "L18 it appears when it is ready, paid for once", server.aiCalls);
+  await page.context().close();
+});
+
 await flow("an admin and someone's photo", async () => {
   const server = new FakeServer();
   server.role = "admin";
@@ -312,6 +507,12 @@ await flow("an admin and someone's photo", async () => {
   await button(page, "Original").click();
   await button(page, "Original").waitFor({ state: "detached" });
   ok(row.imageUrl === theirs, "R1 and it can be put back later", row);
+
+  const newer = server.photo("newer.jpg");
+  server.setPhoto(row, newer);
+  await button(page, "Remove photo").click();
+  await page.getByText("changed on another screen").waitFor();
+  ok(row.imageUrl === newer && server.images.has(newer), "M2 an admin takes off only the photo they were looking at", row);
   await page.context().close();
 });
 
@@ -328,6 +529,11 @@ await flow("an admin paging through people", async () => {
   const names = await page.getByText(/^Person u/).allTextContents();
   ok(names.length === 96 && new Set(names).size === 96, "R19 everyone is listed, once", names.length);
   ok((await button(page, /^Show more/).count()) === 0, "R19 and the list ends");
+  await button(page, "Manage u1@test").click();
+  await button(page, /^Delete recipes/).click();
+  await page.getByText("Delete all their images").click();
+  await button(page, "Delete").click();
+  await page.getByText("2 image file(s) were kept, because other people's recipes show them.").waitFor();
   await page.context().close();
 });
 
@@ -355,8 +561,55 @@ await flow("asked by Chat while parked out of sight", async () => {
     window.__handlers.importRecipeFromImage({ images: [{ mediaType: "image/png", data: "QUJD" }] }).then(() => "saved", (e) => e.message),
     new Promise((r) => setTimeout(() => r("still waiting"), 5000)),
   ])`);
-  ok(answer === "Open Recipes and accept its terms first, then ask again.", "R10 the answer comes back in words", answer);
+  ok(answer === "Open Recipes, choose Recipe terms under the cog and accept, then ask again.", "R10 the answer comes back in words", answer);
   ok(Date.now() - began < 3000 && server.aiCalls.length === 0, "R10 at once, and the photo is not read", server.aiCalls);
+  await page.context().close();
+});
+
+await flow("a double click on Save, with the terms to accept", async () => {
+  const server = new FakeServer();
+  server.terms = "2026-09-23";
+  const page = await open(browser, server, { width: 1280, height: 800 });
+  await writeOne(server, page);
+  await button(page, "Save recipe").click();
+  // The second click lands where Save was, which is now beside the sheet.
+  await page.locator(".terms-sheet").waitFor();
+  await page.mouse.click(5, 300);
+  await page.waitForTimeout(600);
+  ok(await page.locator(".terms-sheet").isVisible(), "L33 the terms stay up to be read");
+  ok((await page.getByText("You need to accept").count()) === 0, "L33 and nobody is told they said no");
+  ok(await page.getByText("These terms have changed since you accepted them").isVisible(), "L7 it says why it asks again");
+  await page.locator(".sheet-overlay").click({ position: { x: 5, y: 5 } });
+  await page.getByText("You need to accept").waitFor();
+  await button(page, "Save recipe").click();
+  await button(page, "I accept").click();
+  await page.getByText("Saved to your Recipes").waitFor();
+  ok(server.rows.length === 1, "L33 and accepting saves it once", server.rows.length);
+  await page.context().close();
+});
+
+await flow("adding a step and an ingredient", async () => {
+  const server = new FakeServer();
+  const page = await open(browser, server);
+  await writeOne(server, page);
+  await button(page, "Edit").click();
+  await button(page, "+ Add step").click();
+  const line = page.locator(".inline-edit:focus");
+  ok((await line.inputValue()) === "" && !!(await line.getAttribute("placeholder")), "L32 a new step starts empty, ready to type in");
+  await line.pressSequentially("Bake it.");
+  await button(page, "+ Add ingredient").click();
+  await page.locator(".inline-edit:focus").pressSequentially("1 egg");
+  await page.keyboard.press("Enter");
+  await button(page, "+ Add ingredient").click();
+  await button(page, "+ Add step").click();
+  await button(page, "+ Add step").click();
+  ok((await page.locator(".edit-line").count()) === 6, "L32 one empty line at a time", await page.locator(".edit-line").count());
+  await button(page, "Done editing").click();
+  ok((await page.locator(".recipe-card li").count()) === 4, "L32 a line left empty is not shown as one", await page.locator(".recipe-card li").allInnerTexts());
+  await button(page, "Save recipe").click();
+  await page.getByText("Saved to your Recipes").waitFor();
+  const row = server.rows[0]!;
+  ok(row.ingredients.join("|") === "3 cups oats|1 egg" && row.instructions.length === 2 && row.instructions[1] === "Bake it.", "L32 what was typed is saved, and nothing else", row);
   await page.context().close();
 });
 

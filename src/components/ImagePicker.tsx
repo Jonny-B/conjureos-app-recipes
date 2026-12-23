@@ -13,6 +13,8 @@ import { Icon } from "../icons";
 export function ImagePicker({
   value,
   original,
+  recipeId,
+  savedUrl,
   onChange,
   onBusy,
   disabled = false,
@@ -22,6 +24,9 @@ export function ImagePicker({
 }: {
   value: string | undefined;
   original: string | undefined;
+  /** The saved recipe this card is for, and the photo it was last saved with. */
+  recipeId: string | undefined;
+  savedUrl: string | undefined;
   onChange: (url: string | undefined, original: string | undefined) => void;
   /** A photo is being uploaded or made, so the recipe is not ready to save. */
   onBusy: (busy: boolean) => void;
@@ -39,6 +44,9 @@ export function ImagePicker({
   const photo = usePhotoActions({
     subject: () => aiSource?.() ?? { recipe: { title: "", ingredients: [] } },
     original,
+    recipeId,
+    card: true,
+    savedUrl,
     // The same rule recipes-db keeps on a saved recipe: an AI photo over a real one keeps it.
     apply: (url, ai) => onChange(url ?? undefined, ai ? (original ?? (isAiPhotoUrl(value) ? undefined : value)) : undefined),
   });

@@ -295,8 +295,14 @@ recipe's ••• menu, and each row of Admin → Recipes — goes through ONE 
   dinner. An admin's AI photo keeps the person's photo the same way.
 - **Generate with AI** from scratch, stamped "AI-generated" (unchanged).
 
-An AI photo is paid for before it is uploaded. The hook holds one that could not
-be saved and offers "Try saving it again", which never pays again.
+An AI photo is paid for before it is uploaded. What is happening to a recipe's
+photo is kept per recipe outside the screen (`src/features/photoWork.ts`): leave
+while one is being made and the recipe still says so, and one that never reached
+the recipe is offered there with "Add it to the recipe", which never pays again.
+
+A save sends the photo only when it was changed on that screen, with the one it
+was showing (`imageWas`); recipes-db then leaves alone a photo another screen has
+put there since, and the app shows the one it answers with.
 
 An edit is quoted as a CEILING ("up to N credits", in the editor's picker) and
 charged what the input actually cost, never more. The enhance options hide
