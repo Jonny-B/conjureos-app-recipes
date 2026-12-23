@@ -21,7 +21,7 @@
     "actions": {
       "listRecipes": {
         "permission": "actions.read",
-        "description": "List the user's saved recipes, optionally filtered by title or ingredient substring. Returns title, slug, difficulty, cookTime, servings, ingredients, savedAt, madeCount, lastMadeAt, and per-serving nutrition when available.",
+        "description": "List the user's saved recipes, optionally filtered by title or ingredient substring. Returns title, slug, difficulty, cookTime, servings, ingredients (every line as written), savedAt, madeCount, lastMadeAt, and per-serving nutrition when available.",
         "params": {
           "type": "object",
           "properties": {
@@ -77,12 +77,6 @@
                     "type": "integer"
                   },
                   "ingredients": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "ingredientLines": {
                     "type": "array",
                     "items": {
                       "type": "string"
@@ -197,16 +191,7 @@
                 "object",
                 "null"
               ],
-              "description": "Full saved recipe (title, ingredients, instructions, summary, servings, nutrition), or null if no match.",
-              "properties": {
-                "ingredientLines": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Every ingredient line as written, with quantities, options and notes. Read these to check for an allergen."
-                }
-              }
+              "description": "Full saved recipe (title, ingredients as lines, instructions, summary, servings, nutrition), or null if no match."
             }
           },
           "required": [
@@ -420,7 +405,7 @@
       },
       "searchRecipes": {
         "permission": "actions.read",
-        "description": "Search the built-in recipe catalog (~1,200 recipes) by free text and/or category. Use this to FIND a recipe the user does not already have; listRecipes only sees their own saved library. Each result carries its ingredients as canonical names without quantities (\"chicken breasts\", \"sour cream\"), which is what a caller matching recipes against what is in a kitchen wants, and its full lines in ingredientLines, which is what a caller checking for an allergen must read.",
+        "description": "Search the built-in recipe catalog (~1,200 recipes) by text and/or category, to find a recipe the user does not have yet; listRecipes has their own. To check for an allergen, read each result's ingredientLines, never its ingredients: those are bare names without quantities (\"sour cream\"), for matching against a kitchen, and leave out options and notes.",
         "params": {
           "type": "object",
           "properties": {
@@ -724,16 +709,7 @@
                 "object",
                 "null"
               ],
-              "description": "The full recipe (id, title, summary, category, tags, difficulty, cookTime, servings, ingredients as lines, instructions, tokens as canonical ingredient names, nutrition, imageUrl, imageAi, imageCredit, sourceUrl), or null if there is no such recipe.",
-              "properties": {
-                "ingredientLines": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Every ingredient line as written, with quantities, options and notes. Read these to check for an allergen."
-                }
-              }
+              "description": "The full recipe (id, title, summary, category, tags, difficulty, cookTime, servings, ingredients as lines, instructions, tokens as canonical ingredient names, nutrition, imageUrl, imageAi, imageCredit, sourceUrl), or null if there is no such recipe."
             }
           },
           "required": [
@@ -765,16 +741,7 @@
                 "object",
                 "null"
               ],
-              "description": "The full recipe (id, title, summary, category, tags, difficulty, cookTime, servings, ingredients as lines, instructions, tokens as canonical ingredient names, nutrition, imageUrl, imageAi, imageCredit, sourceUrl), or null if there is no such recipe.",
-              "properties": {
-                "ingredientLines": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  },
-                  "description": "Every ingredient line as written, with quantities, options and notes. Read these to check for an allergen."
-                }
-              }
+              "description": "The full recipe (id, title, summary, category, tags, difficulty, cookTime, servings, ingredients as lines, instructions, tokens as canonical ingredient names, nutrition, imageUrl, imageAi, imageCredit, sourceUrl), or null if there is no such recipe."
             }
           },
           "required": [

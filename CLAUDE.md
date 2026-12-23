@@ -42,9 +42,12 @@ catalog's canonical tokens) and declare them `required`. Without that, Pantry
 could plan only from the handful of recipes a user has saved; with an empty
 library it planned nothing at all (ConjureOS #915).
 
-Those tokens leave out options and brackets, which can be the allergen, so every
-recipe answer also carries the lines as written in an optional `ingredientLines`
-(`searchRecipes` asks recipes-db `catalogLines` for them).
+Those tokens leave out options and brackets, which can be the allergen, so an
+answer whose `ingredients` are tokens (`searchRecipes`, `listChefPicks`) also
+carries the lines as written in an optional `ingredientLines` (`searchRecipes`
+asks recipes-db `catalogLines` for them). Everywhere else `ingredients` are the
+lines. ConjureOS cuts a description at 400 characters and an answer at 6,000
+before Chat reads it, so neither is said twice.
 
 The other actions (0.59.0 added `getCatalogRecipe`, `getSharedRecipe`,
 `listChefPicks`, `parseIngredients`, `estimateNutrition`, `scaleRecipe`,

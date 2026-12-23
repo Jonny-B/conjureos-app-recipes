@@ -1,7 +1,8 @@
 /**
  * Every recipe answer another app gets carries the ingredient lines as written
  * (bug hunt D8 R2): the canonical names leave out options and brackets, which
- * can be the allergen. Plain tsx; `fetch` and the bridge are stubbed.
+ * can be the allergen. Once, since Chat reads only so much of an answer, and
+ * said where Chat still reads it (review S5). Plain tsx; `fetch` and the bridge are stubbed.
  */
 import { readFileSync } from "node:fs";
 import { registerActions } from "../src/bridge/actions";
@@ -72,22 +73,29 @@ async function main(): Promise<void> {
   await handlers.searchRecipes!({ query: "chow" });
   ok(linesAsked.length === 1, "and asks for a recipe's lines once", linesAsked);
 
+  const picks = (await handlers.listChefPicks!({})).recipes[0]!;
+  ok(picks.ingredients.join() === "spaghetti noodles" && picks.ingredientLines?.join() === LINES.join(), "so does listChefPicks", picks);
   const others: Record<string, Shown> = {
     getCatalogRecipe: (await handlers.getCatalogRecipe!({ id: row.id })).recipe,
     getSharedRecipe: (await handlers.getSharedRecipe!({ shareToken: "a".repeat(64) })).recipe,
-    listChefPicks: (await handlers.listChefPicks!({})).recipes[0]!,
     listRecipes: (await handlers.listRecipes!({})).recipes[0]!,
     getRecipe: (await handlers.getRecipe!({ slug: row.id })).recipe,
   };
-  for (const [name, r] of Object.entries(others)) ok(r?.ingredientLines?.join() === LINES.join(), `${name} carries the lines`, r);
+  for (const [name, r] of Object.entries(others)) {
+    ok(r?.ingredients.join() === LINES.join() && !("ingredientLines" in r), `S5 ${name} has the lines as its ingredients, once`, r);
+  }
 
   // Declared, and never as something a caller can count on being there.
   const { actions } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).conjureos;
-  for (const name of ["searchRecipes", ...Object.keys(others)]) {
-    const { recipe, recipes } = actions[name].returns.properties;
-    const shape = recipe ?? recipes.items;
-    ok(shape.properties.ingredientLines?.type === "array" && !shape.required?.includes("ingredientLines"), `${name} declares the lines as optional`);
+  for (const name of ["searchRecipes", "listChefPicks"]) {
+    const { properties, required } = actions[name].returns.properties.recipes.items;
+    ok(properties.ingredientLines?.type === "array" && !required.includes("ingredientLines"), `${name} declares the lines as optional`);
   }
+  // ConjureOS cuts a description at 400 characters before Chat reads it.
+  for (const [name, a] of Object.entries(actions as Record<string, { description: string }>)) {
+    ok(a.description.length <= 400, `S5 ${name}'s description is read whole`, a.description.length);
+  }
+  ok(/allergen, read each result's ingredientLines/.test(actions.searchRecipes.description), "S5 and says what to read for an allergen");
 
   console.warn = warn;
   if (failures) process.exit(1);

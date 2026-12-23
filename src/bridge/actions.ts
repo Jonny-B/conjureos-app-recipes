@@ -274,8 +274,6 @@ interface ListedRecipe {
   cookTime: number;
   servings: number;
   ingredients: string[];
-  /** The same lines, under the name every recipe answer carries them by. */
-  ingredientLines: string[];
   savedAt: string;
   madeCount: number;
   /** ISO timestamp of the most recent cook, or null. Lets calorie/health
@@ -344,7 +342,6 @@ function projectListed(r: SavedRecipe): ListedRecipe {
     cookTime: r.cookTime,
     servings: r.servings,
     ingredients: r.ingredients,
-    ingredientLines: r.ingredients,
     savedAt: r.savedAt,
     madeCount: r.madeCount,
     lastMadeAt: r.lastMadeAt ?? null,
@@ -360,7 +357,7 @@ async function getRecipe(rawParams?: unknown): Promise<{ recipe: Record<string, 
   const found = all.find((r) => r.slug === slug);
   if (!found) return { recipe: null };
   const { imageOriginal: _own, ...recipe } = found;
-  return { recipe: { ...recipe, ingredientLines: recipe.ingredients } };
+  return { recipe };
 }
 
 /** Adding to the library needs the Recipes terms. The caller gets a sentence it can pass on. */
@@ -656,7 +653,6 @@ function projectCatalog(r: CatalogRecipe): Record<string, unknown> {
     cookTime: r.cookTime,
     servings: r.servings,
     ingredients: r.ingredients,
-    ingredientLines: r.ingredients,
     instructions: r.instructions,
     tokens: r.tokens,
     nutrition: r.nutrition ?? null,

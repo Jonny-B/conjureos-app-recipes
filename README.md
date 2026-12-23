@@ -196,7 +196,7 @@ Every param is validated strictly (types, lengths, id formats); a bad one is rej
 
 `listRecipes`, `searchRecipes` and `getRecipe` are Conjure Pantry's contract (see [How other apps reach this one](#how-other-apps-reach-this-one)); `getCatalogRecipe` and `getSharedRecipe` also satisfy its `recipe` shape. Check `conjureos-pantry/scripts/needs.test.ts` before changing any `returns` schema.
 
-Every one of these recipe answers also carries `ingredientLines` (optional): each line as written. Canonical names leave out options and brackets ("or thin flat egg noodles"), so a caller checking for an allergen must read the lines.
+To check for an allergen, read the lines as written: canonical names leave out options and brackets ("or thin flat egg noodles"). `listRecipes`, `getRecipe`, `getCatalogRecipe` and `getSharedRecipe` answer with the lines as `ingredients`; where `ingredients` are names (`searchRecipes`, `listChefPicks`) the lines are in `ingredientLines` (optional).
 
 ## Security posture
 
