@@ -16,7 +16,7 @@ interface Props {
   recipes: Recipe[];
   onRestart: () => void;
   /** When set, each card offers "Cook this" → guided cook (with the scaled recipe). */
-  onCook?: (recipe: Recipe) => void;
+  onCook?: (recipe: Recipe, saved: SavedRecipe | null) => void;
 }
 
 /** Per-card nutrition state. See nutrition.ts for the kind union semantics. */
@@ -44,7 +44,7 @@ function toCard(result: NutritionResult): CardNutrition {
 }
 
 export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
-  const [savedIdx, setSavedIdx] = useState<Set<number>>(new Set());
+  const [savedRows, setSavedRows] = useState<Map<number, SavedRecipe>>(new Map());
   const [savingIdx, setSavingIdx] = useState<number | null>(null);
   const [saveErr, setSaveErr] = useState<string | null>(null);
   const [nutrition, setNutrition] = useState<CardNutrition[]>(
@@ -155,7 +155,7 @@ export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
       const cardState = nutrition[idx];
       const strip = stripOf(cardState);
       const saved = await saveRecipe(toPersisted(idx, strip));
-      setSavedIdx((prev) => new Set(prev).add(idx));
+      setSavedRows((prev) => new Map(prev).set(idx, saved));
       // A card that is still PENDING has an answer coming; one that is
       // rate-limited or empty does not, and must not delay or block the save.
       if (!strip && cardState?.kind === "pending") void backfillNutrition(idx, saved);
@@ -216,14 +216,14 @@ export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
               scaled={scaled}
               factor={factor}
               nutritionState={nutrition[i] ?? { kind: "empty" }}
-              saved={savedIdx.has(i)}
+              saved={savedRows.has(i)}
               saving={savingIdx === i}
               backfilling={backfilling.has(i)}
               anySaving={savingIdx !== null}
               onServingsChange={(delta) => adjustServings(i, delta)}
               onResetScale={() => resetScale(i)}
               onSave={() => onSave(i)}
-              onCook={onCook ? () => onCook(scaled) : undefined}
+              onCook={onCook ? () => onCook(scaled, savedRows.get(i) ?? null) : undefined}
             />
           );
         })}

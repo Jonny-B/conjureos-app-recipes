@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { inCategory, withoutSavedTwins } from "../features/feedMerge";
+import { inCategory, savedTwin, withoutSavedTwins } from "../features/feedMerge";
 import type { CatalogRecipe, FeedRecipe, Recipe, RecipeSource, SavedRecipe } from "../types";
 import { getCatalog, categories, toRecipe, loadRecipeBody, withRecipeBody, patchCatalogRecipe, isCatalogLoaded, isCatalogLoading } from "../features/catalog";
 import {
@@ -206,7 +206,9 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook,
   // the console — see components/ErrorBanner. Delete is the one that hurt
   // most: the confirm dialog just sat there when the call rejected.
   const { error: actionError, clear: clearActionError, run, runAgainable, retry } = useActionError();
-  const onCook = (recipe: Recipe, from: SavedRecipe | null) => void runAgainable(() => startCook(recipe, from));
+  // A catalog recipe with a copy in the library is cooked as that copy: counted there, and not offered for saving again.
+  const twinOf = (recipe: Recipe) => ("id" in recipe ? savedTwin(saved, recipe.title) : null);
+  const onCook = (recipe: Recipe, from: SavedRecipe | null) => void runAgainable(() => startCook(recipe, from ?? twinOf(recipe)));
   const open = (fi: FeedRecipe) => runAgainable(async () => setSelected(await withRecipeBody(fi)));
   const onToggleFavorite = (fi: FeedRecipe) =>
     run(async () => {
@@ -268,8 +270,7 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook,
 
   if (resolvedSelected) {
     const inLibrary =
-      resolvedSelected.kind === "catalog" &&
-      saved.some((s) => s.title.toLowerCase() === resolvedSelected.recipe.title.toLowerCase());
+      resolvedSelected.kind === "catalog" && savedTwin(saved, resolvedSelected.recipe.title) !== null;
     return (
       <>
         <ErrorBanner error={actionError} onDismiss={clearActionError} onRetry={retry} />

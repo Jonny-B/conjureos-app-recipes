@@ -12,6 +12,11 @@ export function withoutSavedTwins<T extends { title: string }>(catalog: T[], sav
   return catalog.filter((c) => !have.has(key(c.title)));
 }
 
+/** The saved copy of a catalog recipe, by the same match. */
+export function savedTwin<T extends { title: string }>(saved: T[], title: string): T | null {
+  return saved.find((s) => key(s.title) === key(title)) ?? null;
+}
+
 /**
  * Whether a recipe belongs on a category's list. A saved copy is filed where
  * its catalog twin is: it stands in for that row, which the list leaves out.

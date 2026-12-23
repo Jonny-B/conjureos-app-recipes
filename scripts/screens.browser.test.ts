@@ -114,6 +114,51 @@ await flow("saving a catalog soup", async () => {
   await page.context().close();
 });
 
+/** Tick every step of the cook that is open. */
+async function tickSteps(page: any): Promise<void> {
+  for (const step of await page.locator(".step-row").all()) await step.click();
+}
+
+await flow("cooking a recipe that is already saved", async () => {
+  const server = withCatalog();
+  let page = await open(browser, server);
+  await page.locator(".browse-list").getByText("Bean Soup").click();
+  await button(page, "Cook this").first().click();
+  await page.locator(".check-row").first().click();
+  await button(page, /^Back/).click();
+  await button(page, "More actions").click();
+  await button(page, "Save to my recipes").click();
+  await button(page, "More actions").click();
+  await page.getByText("In your recipes").waitFor();
+  await page.keyboard.press("Escape");
+  await button(page, "Cook this").first().click();
+  ok((await page.locator(".check-row.checked").count()) === 1, "L17 what was gathered before saving is still ticked");
+  await tickSteps(page);
+  await button(page, "Mark as made").click();
+  await page.getByText("Marked as made.").waitFor();
+  const mine = server.rows.filter((r) => r.owner === "me");
+  ok(mine.length === 1 && mine[0]!.madeCount === 1, "L17 it is counted on the saved recipe, and not saved twice", mine);
+  await page.context().close();
+
+  // The same for a dish the AI wrote, saved from its card.
+  const wrote = new FakeServer();
+  page = await open(browser, wrote);
+  wrote.aiAnswer = { recipes: [COOKIES, { ...COOKIES, title: "Two" }, { ...COOKIES, title: "Three" }] };
+  await button(page, "Add a recipe").click();
+  await button(page, "Describe a dish").click();
+  await page.locator("textarea").fill("cookies");
+  await button(page, "Create recipe").click();
+  const card = page.locator(".recipe-card").first();
+  await card.getByRole("button", { name: "Save", exact: true }).click();
+  await card.getByText("Saved ✓").waitFor();
+  await card.getByRole("button", { name: "Cook this" }).click();
+  await tickSteps(page);
+  await button(page, "Mark as made").click();
+  await page.getByText("Marked as made.").waitFor();
+  ok(wrote.rows.length === 1 && wrote.rows[0]!.madeCount === 1, "L17 nor is a described one", wrote.rows);
+  await page.context().close();
+});
+
 await flow("a recipe that does not load", async () => {
   const server = withCatalog();
   const page = await open(browser, server);
