@@ -8,6 +8,7 @@ import {
   type NutritionResult,
 } from "../features/nutrition";
 import { scaleRecipe } from "../features/scaling";
+import { RECIPE_LIMITS } from "../features/recipeLimits";
 import { Icon } from "../icons";
 import { plainError } from "../features/plainError";
 
@@ -168,7 +169,7 @@ export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
   const adjustServings = (idx: number, delta: number) => {
     const recipe = recipes[idx]!;
     const current = Math.max(1, Math.round(recipe.servings * (scaleFactors[idx] ?? 1)));
-    const next = Math.max(1, Math.min(24, current + delta));
+    const next = Math.max(1, Math.min(RECIPE_LIMITS.servings, current + delta));
     const factor = next / recipe.servings;
     setScaleFactors((prev) => prev.map((f, i) => (i === idx ? factor : f)));
   };
@@ -292,7 +293,7 @@ function RecipeCard({
           <button
             className="icon-btn"
             onClick={() => onServingsChange(1)}
-            disabled={scaled.servings >= 24}
+            disabled={scaled.servings >= RECIPE_LIMITS.servings}
             title="More servings"
             aria-label="Increase servings"
           >

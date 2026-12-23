@@ -1,0 +1,298 @@
+/**
+ * Opens the store build (dist/recipes.html) in Chromium against a pretend
+ * ConjureOS and a pretend recipes-db, so a test can press the real buttons.
+ * Used by screens.browser.test.ts. Nothing here reaches the network: React
+ * comes from node_modules under the CDN addresses the build imports it from.
+ *
+ * Playwright is not a dependency of this repo, so a test that gets null from
+ * `launch()` says SKIP and passes. Where it is installed globally:
+ *   NODE_PATH=$(npm root -g) npm run test:browser
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild-wasm";
+
+const require = createRequire(import.meta.url);
+const ROOT = fileURLToPath(new URL("..", import.meta.url));
+const HTML = `${ROOT}dist/recipes.html`;
+
+/** Playwright's types are not installed here either. */
+type Any = any;
+
+export async function launch(): Promise<Any | null> {
+  if (!existsSync(HTML)) {
+    console.error("dist/recipes.html is missing: run npm run build first.");
+    process.exit(1);
+  }
+  let chromium: Any;
+  try {
+    ({ chromium } = require("playwright"));
+  } catch {
+    console.log("SKIP: playwright is not installed");
+    return null;
+  }
+  return chromium.launch().catch((e: unknown) => {
+    console.log(`SKIP: no Chromium to launch (${String(e).split("\n")[0]})`);
+    return null;
+  });
+}
+
+// ── React, one copy, under the CDN's addresses ─────────────────────────────
+
+const CDN = "https://ga.jspm.io/";
+const SHARED = `${CDN}shared-react.js`;
+let modules: Record<string, string> | null = null;
+async function cdnModules(): Promise<Record<string, string>> {
+  if (modules) return modules;
+  const shared = await build({
+    stdin: {
+      contents: `import * as React from "react"; import * as Dom from "react-dom";
+        import * as Client from "react-dom/client"; import * as Jsx from "react/jsx-runtime";
+        export default { React, Dom, Client, Jsx };`,
+      resolveDir: ROOT,
+    },
+    bundle: true,
+    format: "esm",
+    write: false,
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  const part = (name: string, pkg: string) =>
+    `import D from "${SHARED}"; const m = D.${name}; export default m.default ?? m;\n` +
+    Object.keys(require(pkg))
+      .filter((k) => /^[A-Za-z_$][\w$]*$/.test(k))
+      .map((k) => `export const ${k} = m.${k};`)
+      .join("\n");
+  modules = {
+    [SHARED]: shared.outputFiles[0]!.text,
+    [`${CDN}npm:react@18.3.1/index.js`]: part("React", "react"),
+    [`${CDN}npm:react@18.3.1/jsx-runtime.js`]: part("Jsx", "react/jsx-runtime"),
+    [`${CDN}npm:react-dom@18.3.1/index.js`]: part("Dom", "react-dom"),
+    [`${CDN}npm:react-dom@18.3.1/client.js`]: part("Client", "react-dom/client"),
+  };
+  return modules;
+}
+
+// ── the pretend server ─────────────────────────────────────────────────────
+
+export const API = "https://recipes.test/functions/v1/recipes-db";
+const IMAGES = "https://recipes.test/storage/v1/object/public/recipe-images/";
+export const ME = "me";
+
+export interface Row {
+  id: string;
+  title: string;
+  ingredients: string[];
+  instructions: string[];
+  category: string;
+  servings: number;
+  imageUrl: string | null;
+  imageOriginal: string | null;
+  owner: string;
+  [k: string]: unknown;
+}
+
+const isAi = (url: string | null) => !!url && /\/ai-[^/]+$/.test(url);
+const refusal = (status: number, error: string) => new Error(`Remote action failed (HTTP ${status}): {"error":"${error}"}`);
+
+/** Keeps the rules recipes-db keeps about whose photo is held and which are deleted. */
+export class FakeServer {
+  rows: Row[] = [];
+  /** Every picture still in storage. */
+  images = new Set<string>();
+  /** What the app asked for, in order. */
+  log: { action: string; params: Any }[] = [];
+  aiCalls: string[] = [];
+  terms: string | null = "2026-10-01";
+  role = "user";
+  room = true;
+  /** Actions that fail, by name, with the error to throw. */
+  failing = new Map<string, Error>();
+  /** The AI waits for this before it answers. */
+  aiGate: Promise<void> = Promise.resolve();
+  aiAnswer: unknown = {};
+  private n = 0;
+
+  row(over: Partial<Row> & { title: string }): Row {
+    const row: Row = {
+      id: `r${++this.n}`, ingredients: ["2 cups flour"], instructions: ["Mix it."], category: "Dinner", servings: 4,
+      imageUrl: null, imageOriginal: null, owner: ME, difficulty: "easy", cookTime: 20, summary: null, blog: null, tokens: ["flour"],
+      tags: [], nutrition: null, chefFeatured: false, favorite: false, sourceUrl: null, visibility: "private", shareToken: "t",
+      madeCount: 0, lastMadeAt: null, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z", ...over,
+    };
+    for (const u of [row.imageUrl, row.imageOriginal]) if (u) this.images.add(u);
+    this.rows.push(row);
+    return row;
+  }
+  photo(name: string): string {
+    const url = `${IMAGES}${ME}/${name}`;
+    this.images.add(url);
+    return url;
+  }
+  private api(r: Row) {
+    const mine = r.owner === ME;
+    return { ...r, mine, imageAi: isAi(r.imageUrl), imageCredit: null, imageOriginal: mine ? r.imageOriginal : undefined };
+  }
+  private setPhoto(r: Row, next: string | null, claimed: string | null) {
+    const current = r.imageUrl;
+    const held = r.imageOriginal;
+    if (next === current && !claimed) return;
+    const original = next && next !== held && isAi(next) ? claimed ?? held ?? (isAi(current) ? null : current) : null;
+    r.imageUrl = next;
+    r.imageOriginal = original;
+    for (const u of [current, held]) if (u && u !== next && u !== original) this.images.delete(u);
+  }
+
+  async invoke(name: string, params: Any): Promise<unknown> {
+    if (name !== "recipesDb") throw new Error(`no such action ${name}`);
+    const action = String(params.action);
+    this.log.push({ action, params });
+    const bad = this.failing.get(action);
+    if (bad) throw bad;
+    const gated = ["add", "update", "chefUpsert", "uploadImage"];
+    if (gated.includes(action) && !this.terms) throw refusal(403, "terms_required");
+    const one = () => {
+      const r = this.rows.find((x) => x.id === params.id && x.owner === ME);
+      if (!r) throw refusal(404, "not_found_or_not_owner");
+      return r;
+    };
+    const put = (r: Row) => {
+      const { imageUrl, imageOriginal, ...rest } = params.recipe;
+      Object.assign(r, rest);
+      if (imageUrl !== undefined) this.setPhoto(r, imageUrl || null, imageOriginal ?? null);
+      return { recipe: this.api(r) };
+    };
+    switch (action) {
+      case "myRole":
+        return { role: this.role, email: "me@test", banned: false, termsVersion: this.terms };
+      case "acceptTerms":
+        this.terms = params.version;
+        return { accepted: true };
+      case "list":
+        return { recipes: this.rows.filter((r) => r.owner === ME && !r.chefFeatured).map((r) => this.api(r)) };
+      case "chefFeed":
+        return { recipes: this.rows.filter((r) => r.chefFeatured).map((r) => this.api(r)) };
+      case "add":
+        return put(this.row({ title: params.recipe.title }));
+      case "chefUpsert":
+        return put(params.id ? one() : this.row({ title: params.recipe.title, chefFeatured: true }));
+      case "update":
+        return put(one());
+      case "imageRoom":
+        return { room: this.room };
+      case "uploadImage":
+        return { url: this.photo(`${params.ai ? "ai-" : ""}${++this.n}.jpg`) };
+      default:
+        throw refusal(400, "unknown_action");
+    }
+  }
+
+  catalog(body: Any): { status: number; json: unknown } {
+    const rows = this.rows.filter((r) => r.owner === "catalog");
+    if (body.action === "catalog") {
+      const slim = rows.map((r) => ({ ...this.api(r), ingredients: [], instructions: [] }));
+      return { status: 200, json: { recipes: slim.slice(body.offset, body.offset + body.limit), total: slim.length } };
+    }
+    const bad = this.failing.get(body.action);
+    if (bad) return { status: 503, json: {} };
+    if (body.action === "catalogGet") {
+      const r = rows.find((x) => x.id === body.id);
+      return r ? { status: 200, json: { recipe: this.api(r) } } : { status: 404, json: {} };
+    }
+    return { status: 400, json: { error: "unknown_action" } };
+  }
+}
+
+/** A 2x2 PNG with a see-through pixel, small enough to write down. */
+export const PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAFElEQVR4nGNgYGD4z4AGmBjQABYxAA0QAQHnxqkVAAAAAElFTkSuQmCC";
+
+const PAGE = `
+  const call = async (op, ...args) => {
+    const r = await window.__host(op, args);
+    if (r && r.failed) throw new Error(r.failed);
+    return r ? r.value : undefined;
+  };
+  const files = new Map(JSON.parse(sessionStorage.files || "[]"));
+  window.__files = files;
+  window.__vfs = {
+    read: async (p) => { if (!files.has(p)) throw new Error("ENOENT " + p); return files.get(p); },
+    write: async (p, c) => void files.set(p, c),
+    exists: async (p) => files.has(p) || p.endsWith(".migrated-to-db"),
+    ls: async () => [], mkdir: async () => {}, rm: async (p) => void files.delete(p),
+  };
+  const image = (kind) => async (o) => {
+    await call("ai", kind);
+    const path = "/apps/recipes/out-" + Math.random() + ".png";
+    files.set(path, "${PNG}");
+    return { path, mediaType: "image/png", bytes: 90, credits: 8 };
+  };
+  window.__conjureos = {
+    env: { recipesApiUrl: "${API}" },
+    auth: { whoami: async () => ({ signedIn: true, email: "me@test" }) },
+    actions: {
+      invoke: (path, name, params) => call("invoke", name, params),
+      register: async (handlers) => { window.__handlers = handlers; },
+    },
+    ai: {
+      complete: async () => ({ content: JSON.stringify(await call("ai", "complete")) }),
+      capabilities: async () => ["image.generate", "image.edit"].map((capability) => (
+        { capability, available: true, options: [{ id: "high", credits: 8 }] })),
+      image: { generate: image("generate"), edit: image("edit") },
+    },
+  };
+`;
+
+export interface OpenOptions {
+  width?: number;
+  height?: number;
+  dark?: boolean;
+}
+
+/** A page with the app open and its splash gone. */
+export async function open(browser: Any, server: FakeServer, { width = 390, height = 844, dark = false }: OpenOptions = {}): Promise<Any> {
+  const context = await browser.newContext({
+    viewport: { width, height },
+    colorScheme: dark ? "dark" : "light",
+    ...(width < 800 ? { isMobile: true, hasTouch: true } : {}),
+  });
+  await context.exposeBinding("__host", async (_: unknown, op: string, args: Any[]) => {
+    try {
+      if (op === "invoke") return { value: await server.invoke(args[0], args[1]) };
+      server.aiCalls.push(args[0]);
+      await server.aiGate;
+      const bad = server.failing.get(`ai:${args[0]}`);
+      if (bad) throw bad;
+      return { value: server.aiAnswer };
+    } catch (e) {
+      return { failed: (e as Error).message };
+    }
+  });
+  await context.addInitScript({ content: PAGE });
+  const cdn = await cdnModules();
+  const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
+  await context.route("**/*", (route: Any) => {
+    const url: string = route.request().url();
+    if (url.startsWith("https://recipes.test/app")) {
+      return route.fulfill({ status: 200, contentType: "text/html", body: readFileSync(HTML, "utf8") });
+    }
+    if (cdn[url] !== undefined) return route.fulfill({ status: 200, contentType: "text/javascript", body: cdn[url], headers: cors });
+    if (url === API) {
+      const a = server.catalog(JSON.parse(route.request().postData() ?? "{}"));
+      return route.fulfill({ status: a.status, contentType: "application/json", body: JSON.stringify(a.json), headers: cors });
+    }
+    if (url.startsWith(IMAGES)) {
+      return server.images.has(url)
+        ? route.fulfill({ status: 200, contentType: "image/png", body: Buffer.from(PNG, "base64"), headers: cors })
+        : route.fulfill({ status: 404, body: "" });
+    }
+    return route.abort();
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  page.errors = [];
+  page.on("pageerror", (e: unknown) => page.errors.push(String(e)));
+  await page.goto("https://recipes.test/app");
+  await page.waitForFunction("document.querySelector('.topbar') && !document.querySelector('.splash')", null, { timeout: 20_000 });
+  return page;
+}

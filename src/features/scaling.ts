@@ -307,6 +307,19 @@ export function scaleRecipe(recipe: Recipe, factor: number): Recipe {
   };
 }
 
+/**
+ * The same food, said to make a different number: the amounts stay and the
+ * macros are divided again.
+ */
+export function withServings(recipe: Recipe, servings: number): Recipe {
+  const was = Math.max(1, recipe.servings);
+  return {
+    ...recipe,
+    servings,
+    ...(recipe.nutrition ? { nutrition: scaleStripPerServing(recipe.nutrition, was / servings) } : {}),
+  };
+}
+
 /** Re-divide per-serving macros after the yield was rounded to whole plates. */
 function scaleStripPerServing(n: NutritionStrip, k: number): NutritionStrip {
   return {

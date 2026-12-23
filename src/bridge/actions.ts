@@ -109,6 +109,7 @@ import {
 } from "../features/catalog";
 import { loadBlockedForWrite, blockRecipe, unblockRecipe } from "../features/blocked";
 import { parseDisplayQuantity, scaleRecipe } from "../features/scaling";
+import { RECIPE_LIMITS } from "../features/recipeLimits";
 import * as api from "./recipesApi";
 
 declare global {
@@ -362,7 +363,7 @@ async function addRecipe(rawParams?: unknown): Promise<{ slug: string; path: str
   const difficulty = asDifficulty(recipeRaw.difficulty);
   const cookTime = asPositiveInt(recipeRaw.cookTime, "recipe.cookTime", 720);
   const servings = recipeRaw.servings !== undefined
-    ? Math.max(1, asPositiveInt(recipeRaw.servings, "recipe.servings", 24))
+    ? Math.max(1, asPositiveInt(recipeRaw.servings, "recipe.servings", RECIPE_LIMITS.servings))
     : 2;
   const ingredients = asStringArray(
     recipeRaw.ingredients,

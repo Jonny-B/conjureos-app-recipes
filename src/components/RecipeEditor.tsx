@@ -8,6 +8,8 @@ import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
 import { Icon } from "../icons";
 import { refusalFrom, type RecipeRefusal } from "../features/refusal";
 import { plainError } from "../features/plainError";
+import { RECIPE_LIMITS, servingsFrom } from "../features/recipeLimits";
+import { withServings } from "../features/scaling";
 
 /** Fields that have a place on this card to show their own refusal line. */
 const SLOT_FIELDS = new Set(["title", "summary", "category", "tags", "ingredients", "instructions", "blog", "imageUrl"]);
@@ -228,7 +230,11 @@ function EditablePreview({
       <div className="row">
         <h3>
           {editing ? (
-            <EditableText value={recipe.title} onCommit={(v) => onEdit((r) => ({ ...r, title: v }))} />
+            <EditableText
+              value={recipe.title}
+              onCommit={(v) => onEdit((r) => ({ ...r, title: v }))}
+              maxLength={RECIPE_LIMITS.title}
+            />
           ) : (
             recipe.title
           )}
@@ -238,8 +244,9 @@ function EditablePreview({
       <div>
         <span className={`pill ${recipe.difficulty}`}>{recipe.difficulty}</span>
         {recipe.cookTime > 0 && <span className="pill">{recipe.cookTime} min</span>}
-        <span className="pill">{recipe.servings} serving{recipe.servings === 1 ? "" : "s"}</span>
+        {!editing && <span className="pill">{recipe.servings} serving{recipe.servings === 1 ? "" : "s"}</span>}
       </div>
+      {editing && <ServingsField value={recipe.servings} onCommit={(n) => onEdit((r) => withServings(r, n))} />}
       <FieldLine refusal={refusal} fields={["category", "tags"]} />
       {recipe.summary && <p className="summary">{recipe.summary}</p>}
       <FieldLine refusal={refusal} fields={["summary"]} />
@@ -267,7 +274,7 @@ function EditablePreview({
           {recipe.ingredients.map((ing, j) =>
             editing ? (
               <li key={j} className="edit-line">
-                <EditableText value={ing} onCommit={(v) => setIngredient(j, v)} />
+                <EditableText value={ing} onCommit={(v) => setIngredient(j, v)} maxLength={RECIPE_LIMITS.ingredient} />
                 <button className="icon-btn line-remove" onClick={() => removeIngredient(j)} title="Delete" aria-label="Delete ingredient">
                   <Icon name="trash-can" />
                 </button>
@@ -289,7 +296,7 @@ function EditablePreview({
           {recipe.instructions.map((step, j) =>
             editing ? (
               <li key={j} className="edit-line">
-                <EditableText value={step} onCommit={(v) => setInstruction(j, v)} multiline />
+                <EditableText value={step} onCommit={(v) => setInstruction(j, v)} maxLength={RECIPE_LIMITS.step} multiline />
                 <button className="icon-btn line-remove" onClick={() => removeInstruction(j)} title="Delete" aria-label="Delete step">
                   <Icon name="trash-can" />
                 </button>
@@ -372,7 +379,35 @@ function EditablePreview({
 interface EditableTextProps {
   value: string;
   onCommit: (v: string) => void;
+  maxLength: number;
   multiline?: boolean;
+}
+
+/** How many the recipe makes. The amounts below stay as they are written. */
+function ServingsField({ value, onCommit }: { value: number; onCommit: (n: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  const commit = () => {
+    const next = draft.trim() ? servingsFrom(draft) : value;
+    setDraft(String(next));
+    if (next !== value) onCommit(next);
+  };
+  return (
+    <label className="servings-field">
+      Servings
+      <input
+        className="inline-edit"
+        type="number"
+        inputMode="numeric"
+        min={1}
+        max={RECIPE_LIMITS.servings}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => e.key === "Enter" && commit()}
+      />
+    </label>
+  );
 }
 
 /**
@@ -381,7 +416,7 @@ interface EditableTextProps {
  * Escape cancels. An empty or unchanged value is discarded so a stray click
  * can't blank a line.
  */
-function EditableText({ value, onCommit, multiline }: EditableTextProps) {
+function EditableText({ value, onCommit, maxLength, multiline }: EditableTextProps) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(value);
 
@@ -416,7 +451,7 @@ function EditableText({ value, onCommit, multiline }: EditableTextProps) {
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
           onKeyDown={onKey}
-          maxLength={400}
+          maxLength={maxLength}
         />
       );
     }
@@ -429,7 +464,7 @@ function EditableText({ value, onCommit, multiline }: EditableTextProps) {
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
         onKeyDown={onKey}
-        maxLength={200}
+        maxLength={maxLength}
       />
     );
   }

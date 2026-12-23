@@ -15,6 +15,7 @@
 
 import { complete } from "../bridge/ai";
 import type { Recipe, Difficulty } from "../types";
+import { servingsFrom } from "./recipeLimits";
 
 const DESCRIBE_SYSTEM = `You are a friendly home-cook recipe generator. Output ONLY a JSON object — no preamble, no markdown fences, no trailing prose.
 
@@ -107,10 +108,7 @@ function parseRecipesResponse(raw: string): Recipe[] {
       ? o.instructions.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
       : [];
     if (ingredients.length === 0 || instructions.length === 0) continue;
-    const servings =
-      typeof o.servings === "number" && o.servings > 0 && o.servings <= 24
-        ? Math.round(o.servings)
-        : 2;
+    const servings = servingsFrom(o.servings);
     out.push({
       title: o.title.trim(),
       difficulty,

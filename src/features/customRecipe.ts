@@ -11,6 +11,7 @@
 
 import { complete, type ChatImage } from "../bridge/ai";
 import type { Recipe, Difficulty, CapturedPhoto } from "../types";
+import { servingsFrom } from "./recipeLimits";
 
 const SYSTEM = `You are a recipe formatter. The user will paste or describe a recipe in free text. Convert it into ONE structured recipe. Output ONLY a JSON object — no preamble, no markdown fences, no trailing prose.
 
@@ -235,10 +236,7 @@ function parseOneRecipe(raw: string): Recipe {
     title: obj.title.trim(),
     difficulty: normalizeDifficulty(obj.difficulty),
     cookTime: typeof obj.cookTime === "number" && obj.cookTime > 0 ? Math.round(obj.cookTime) : 30,
-    servings:
-      typeof obj.servings === "number" && obj.servings > 0 && obj.servings <= 24
-        ? Math.round(obj.servings)
-        : 2,
+    servings: servingsFrom(obj.servings),
     ingredients,
     instructions,
     summary: typeof obj.summary === "string" ? obj.summary.trim() : undefined,
