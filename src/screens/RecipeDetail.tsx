@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { FeedRecipe, Recipe, SavedRecipe } from "../types";
 import { formatStrip } from "../features/nutrition";
 import { safeHref, hrefHost } from "../features/safeUrl";
-import { costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
+import { UnsavedPhoto, costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
 import { adminRemoveRecipeImage, adminSetRecipeImage, recipeIdFromPath, setOwnRecipeImage } from "../bridge/recipesApi";
 import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
 import { categoryOf } from "../features/recipeLook";
@@ -50,7 +50,7 @@ interface Props {
   /** Viewer is a chef or admin, who may be the author; no Report or Block then. */
   mayAuthor?: boolean;
   /** The recipe's photo changed on the server; patch it into the screen's state. */
-  onImageChanged?: (patch: { imageUrl?: string; imageAi?: boolean; imageCredit?: string }) => void;
+  onImageChanged?: (patch: Pick<Recipe, "imageUrl" | "imageAi" | "imageCredit" | "imageOriginal">) => void;
 }
 
 /**
@@ -112,17 +112,21 @@ export function RecipeDetail({
   const recipeDbId = feed.kind === "catalog" ? feed.id : recipeIdFromPath(feed.recipe.path);
   const photo = usePhotoActions({
     subject: () => ({ recipe, category }),
+    original: recipe.imageOriginal,
+    recipeId: recipeDbId,
     apply: async (url, ai) => {
       if (url === null) {
         if (feed.kind === "saved") await setOwnRecipeImage(recipeDbId, recipe, null);
         else await adminRemoveRecipeImage(recipeDbId);
-        onImageChanged?.({ imageUrl: undefined, imageAi: false, imageCredit: undefined });
+        onImageChanged?.({ imageUrl: undefined, imageAi: false, imageCredit: undefined, imageOriginal: undefined });
         return;
       }
-      if (feed.kind === "saved") await setOwnRecipeImage(recipeDbId, recipe, url);
-      else await adminSetRecipeImage(recipeDbId, url);
+      const imageOriginal =
+        feed.kind === "saved"
+          ? (await setOwnRecipeImage(recipeDbId, recipe, url)).imageOriginal
+          : ((await adminSetRecipeImage(recipeDbId, url)) ?? undefined);
       // A credit belongs to the photo it came with; a new photo has none.
-      onImageChanged?.({ imageUrl: url, imageAi: ai, imageCredit: undefined });
+      onImageChanged?.({ imageUrl: url, imageAi: ai, imageCredit: undefined, imageOriginal });
     },
   });
   const photoBusy = photo.busy;
@@ -191,7 +195,7 @@ export function RecipeDetail({
               )}
               {canEditPhoto && photo.original && (
                 <button className="overflow-item" onClick={menuThen(() => void photo.restoreOriginal())} disabled={!!photoBusy}>
-                  <Icon name="clock-rotate-left" /> Use my original photo
+                  <Icon name="clock-rotate-left" /> {ownRecipe ? "Use my original photo" : "Use the original photo"}
                 </button>
               )}
               {canEditPhoto && recipe.imageUrl && (
@@ -232,12 +236,12 @@ export function RecipeDetail({
           <span>{photoBusyText(photoBusy)}</span>
         </div>
       )}
-      {photo.original && !photoBusy && (
+      {photo.enhanced && photo.original && !photoBusy && (
         <div className="status-banner">
           <Icon name="circle-info" />
-          <span>Enhanced with AI. Not quite your dish?</span>
+          <span>{ownRecipe ? "Enhanced with AI. Not quite your dish?" : "Enhanced with AI. Not quite the dish?"}</span>
           <button className="btn ghost" type="button" onClick={() => void photo.restoreOriginal()}>
-            Use my original
+            {ownRecipe ? "Use my original" : "Use the original"}
           </button>
         </div>
       )}
@@ -247,6 +251,7 @@ export function RecipeDetail({
           <span>{photo.error}</span>
         </div>
       )}
+      <UnsavedPhoto photo={photo} />
 
       {confirmDelete && (
         <div className="confirm-row">

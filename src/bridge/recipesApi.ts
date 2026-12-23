@@ -78,6 +78,8 @@ interface DbRecipe {
   imageUrl: string | null;
   /** True when the photo is AI-generated (server-derived, migration 157). */
   imageAi?: boolean;
+  /** The photo kept under an AI version of it; only for its owner. */
+  imageOriginal?: string | null;
   /** Who the photo is credited to (server-derived, migration 190). */
   imageCredit?: string | null;
   chefFeatured: boolean;
@@ -121,6 +123,7 @@ export function toCatalogRecipe(r: DbRecipe): CatalogRecipe {
     blog: r.blog ?? undefined,
     imageUrl: r.imageUrl ?? undefined,
     imageAi: !!r.imageAi,
+    imageOriginal: r.imageOriginal ?? undefined,
     imageCredit: r.imageCredit ?? undefined,
     chefFeatured: r.chefFeatured,
     mine: !!r.mine,
@@ -143,6 +146,7 @@ export function toSavedRecipe(r: DbRecipe): SavedRecipe {
     blog: r.blog ?? undefined,
     imageUrl: r.imageUrl ?? undefined,
     imageAi: !!r.imageAi,
+    imageOriginal: r.imageOriginal ?? undefined,
     imageCredit: r.imageCredit ?? undefined,
     chefFeatured: r.chefFeatured,
     path: `db:${r.id}`,
@@ -180,6 +184,7 @@ function toPayload(
     summary: recipe.summary ?? null,
     blog: recipe.blog ?? null,
     imageUrl: recipe.imageUrl ?? null,
+    ...(recipe.imageOriginal ? { imageOriginal: recipe.imageOriginal } : {}),
     tokens: recipe.tokens ?? [],
     tags: recipe.tags ?? [],
     sourceUrl: recipe.sourceUrl ?? null,
@@ -548,6 +553,18 @@ export async function setUsername(username: string): Promise<string> {
 
 // ── image upload ──────────────────────────────────────────────────────────
 
+/** Whether another photo would be taken: asked before an AI photo is paid for. */
+export async function imageRoom(): Promise<boolean> {
+  if (!isBackendAvailable()) return true;
+  try {
+    return (await invokeRaw<{ room?: boolean }>("imageRoom")).room !== false;
+  } catch (e) {
+    // A recipes-db from before this question; the upload still checks.
+    if (/unknown_action/.test(e instanceof Error ? e.message : String(e))) return true;
+    throw e;
+  }
+}
+
 /**
  * Upload one image (a recipe photo, or a chef post's blog header) and get back
  * a public URL to store on the recipe. The app holds no Supabase session and
@@ -695,6 +712,8 @@ export interface ModRecipe {
   visibility: string;
   imageUrl: string | null;
   imageAi: boolean;
+  /** The person's own photo, kept under an AI version of it. */
+  imageOriginal?: string | null;
   imageCredit?: string | null;
   chefFeatured: boolean;
   createdAt: string;
@@ -751,7 +770,12 @@ export async function adminRemoveRecipeImage(id: string): Promise<void> {
   await invokeRaw("adminRemoveRecipeImage", { id });
 }
 
-/** Put an image the admin just uploaded on ANY recipe, catalog rows included. */
-export async function adminSetRecipeImage(id: string, url: string): Promise<void> {
-  await invokeRaw("adminSetRecipeImage", { id, url });
+/**
+ * Put an image on ANY recipe, catalog rows included: one the admin just
+ * uploaded, or the photo kept under an AI version. Returns the photo the
+ * recipe keeps underneath.
+ */
+export async function adminSetRecipeImage(id: string, url: string): Promise<string | null> {
+  const r = await invokeRaw<{ recipe?: { imageOriginal?: string | null } }>("adminSetRecipeImage", { id, url });
+  return r.recipe?.imageOriginal ?? null;
 }

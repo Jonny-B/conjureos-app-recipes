@@ -1051,7 +1051,7 @@
     "build": "npx -y tsx scripts/build-bundle.mjs",
     "typecheck": "tsc -b --noEmit",
     "test:browser": "npx -y tsx scripts/screens.browser.test.ts",
-    "test": "npx -y tsx scripts/theme.test.ts && npx -y tsx scripts/catalog.test.ts && npx -y tsx scripts/pack-pin.test.ts && npx -y tsx scripts/app-type.test.ts && npx -y tsx scripts/ugc.test.ts && npx -y tsx scripts/polish.test.ts && npx -y tsx scripts/scaling.test.ts && npx -y tsx scripts/ai-caps.test.ts && npx -y tsx scripts/servings.test.ts && npx -y tsx scripts/terms.test.ts",
+    "test": "npx -y tsx scripts/theme.test.ts && npx -y tsx scripts/catalog.test.ts && npx -y tsx scripts/pack-pin.test.ts && npx -y tsx scripts/app-type.test.ts && npx -y tsx scripts/ugc.test.ts && npx -y tsx scripts/polish.test.ts && npx -y tsx scripts/scaling.test.ts && npx -y tsx scripts/ai-caps.test.ts && npx -y tsx scripts/servings.test.ts && npx -y tsx scripts/terms.test.ts && npx -y tsx scripts/photos.test.ts",
     "check:pack-pin": "npx -y tsx scripts/pack-pin.ts"
   },
   "dependencies": {

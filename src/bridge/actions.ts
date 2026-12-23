@@ -350,12 +350,14 @@ function projectListed(r: SavedRecipe): ListedRecipe {
   };
 }
 
-async function getRecipe(rawParams?: unknown): Promise<{ recipe: SavedRecipe | null }> {
+async function getRecipe(rawParams?: unknown): Promise<{ recipe: Omit<SavedRecipe, "imageOriginal"> | null }> {
   const p = asObject(rawParams);
   const slug = asSlug(p.slug);
   const all = await requireLibrary();
   const found = all.find((r) => r.slug === slug);
-  return { recipe: found ?? null };
+  if (!found) return { recipe: null };
+  const { imageOriginal: _own, ...recipe } = found;
+  return { recipe };
 }
 
 /** Adding to the library needs the Recipes terms. The caller gets a sentence it can pass on. */

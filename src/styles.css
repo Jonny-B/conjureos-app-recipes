@@ -645,6 +645,8 @@ select {
   outline: none;
 }
 
+.save-note { flex-basis: 100%; margin: 0; font-size: var(--t-md); text-align: right; }
+
 .servings-field {
   display: inline-flex;
   align-items: center;
@@ -2902,6 +2904,9 @@ button.step-row { display: flex; }
 .image-picker-ai { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: var(--t-sm); }
 .image-picker-status { margin: 8px 0 0; font-size: var(--t-sm); }
 .ai-cost { font-weight: var(--cui-weight-regular); opacity: 0.8; }
+
+.unsaved-photo { flex-wrap: wrap; margin-top: 8px; }
+.unsaved-photo > span { flex: 1 1 200px; }
 
 /* Admin: a wider column now that rows carry actions. */
 .admin-screen { max-width: 820px; }

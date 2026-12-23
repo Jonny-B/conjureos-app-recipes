@@ -277,9 +277,14 @@ recipe's ••• menu, and each row of Admin → Recipes — goes through ONE 
   fidelity prompt (`recipeEnhancePrompt`: the same food, only the light, the
   surface and the styling change), stamped **"AI-enhanced"** in the pixels and
   uploaded `ai: true`, so the recipe carries the "AI image" pill. The original
-  is uploaded FIRST and kept: "Use my original" is one tap away, because an
-  edit model can change the food and the person photographed their own dinner.
+  is uploaded FIRST and kept by recipes-db under the AI version
+  (`imageOriginal`): "Use my original" works any day and on any device, because
+  an edit model can change the food and the person photographed their own
+  dinner. An admin's AI photo keeps the person's photo the same way.
 - **Generate with AI** from scratch, stamped "AI-generated" (unchanged).
+
+An AI photo is paid for before it is uploaded. The hook holds one that could not
+be saved and offers "Try saving it again", which never pays again.
 
 An edit is quoted as a CEILING ("up to N credits", in the editor's picker) and
 charged what the input actually cost, never more. The enhance options hide

@@ -1,8 +1,8 @@
 import { useEffect, useState, type KeyboardEvent } from "react";
-import type { Recipe } from "../types";
+import type { Recipe, SavedRecipe } from "../types";
 import { reviewRecipe } from "../features/customRecipe";
 import { saveRecipe } from "../features/storage";
-import { publishChefRecipe } from "../bridge/recipesApi";
+import { publishChefRecipe, recipeIdFromPath, updateRecipe } from "../bridge/recipesApi";
 import { ImagePicker } from "./ImagePicker";
 import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
 import { Icon } from "../icons";
@@ -66,9 +66,16 @@ export function RecipeEditor({
   // Like `blog`, the image lives outside `recipe` so the AI "tidy" pass (which
   // reshapes only the recipe body) can't drop it; merged back in at save.
   const [image, setImage] = useState<string | undefined>(initial.imageUrl);
+  // The real photo kept under an AI version of it.
+  const [original, setOriginal] = useState<string | undefined>(initial.imageOriginal);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  // Once saved, a save is an update of the same recipe.
+  const [savedId, setSavedId] = useState(editId);
   const [busy, setBusy] = useState<null | "tidying" | "saving">(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // It was saved from this card, so a change since then has to be saved again.
+  const [savedOnce, setSavedOnce] = useState(false);
   // The server refused a field's text: the line shows beside that field, and
   // everything the person typed stays where it is.
   const [refusal, setRefusal] = useState<RecipeRefusal | null>(null);
@@ -109,12 +116,19 @@ export function RecipeEditor({
     setRefusal(null);
     setBusy("saving");
     try {
+      const photo = { imageUrl: image, imageOriginal: original };
+      let done: SavedRecipe;
       if (chefMode) {
-        await publishChefRecipe({ ...recipe, blog: blog.trim() || undefined, imageUrl: image }, editId);
+        done = await publishChefRecipe({ ...recipe, blog: blog.trim() || undefined, ...photo }, savedId);
         onPublished?.();
+      } else if (savedId) {
+        // An update leaves out what is undefined; "" is what takes a photo off.
+        done = await updateRecipe(savedId, { ...recipe, ...photo, imageUrl: image ?? "" });
       } else {
-        await saveRecipe({ ...recipe, imageUrl: image });
+        done = await saveRecipe({ ...recipe, ...photo });
       }
+      setSavedId(recipeIdFromPath(done.path));
+      setSavedOnce(true);
       setSaved(true);
       setDirty(false);
     } catch (e) {
@@ -143,7 +157,9 @@ export function RecipeEditor({
         recipe={recipe}
         dirty={dirty}
         saved={saved}
+        savedOnce={savedOnce}
         busy={busy}
+        photoBusy={photoBusy}
         onEdit={edit}
         onTidy={tidy}
         onSave={save}
@@ -154,13 +170,18 @@ export function RecipeEditor({
         blog={blog}
         onBlogChange={(v) => {
           setRefusal(null);
+          setSaved(false);
           setBlog(v);
         }}
         image={image}
-        onImageChange={(v) => {
+        original={original}
+        onImageChange={(v, o) => {
           setRefusal(null);
+          setSaved(false);
           setImage(v);
+          setOriginal(o);
         }}
+        onPhotoBusy={setPhotoBusy}
         refusal={refusal}
       />
     </>
@@ -171,7 +192,9 @@ interface PreviewProps {
   recipe: Recipe;
   dirty: boolean;
   saved: boolean;
+  savedOnce: boolean;
   busy: null | "tidying" | "saving";
+  photoBusy: boolean;
   onEdit: (fn: (r: Recipe) => Recipe) => void;
   onTidy: () => void;
   onSave: () => void;
@@ -182,7 +205,9 @@ interface PreviewProps {
   blog: string;
   onBlogChange: (v: string) => void;
   image: string | undefined;
-  onImageChange: (v: string | undefined) => void;
+  original: string | undefined;
+  onImageChange: (v: string | undefined, original: string | undefined) => void;
+  onPhotoBusy: (busy: boolean) => void;
   refusal: RecipeRefusal | null;
 }
 
@@ -190,7 +215,9 @@ function EditablePreview({
   recipe,
   dirty,
   saved,
+  savedOnce,
   busy,
+  photoBusy,
   onEdit,
   onTidy,
   onSave,
@@ -201,17 +228,22 @@ function EditablePreview({
   blog,
   onBlogChange,
   image,
+  original,
   onImageChange,
+  onPhotoBusy,
   refusal,
 }: PreviewProps) {
   // Edit mode is off by default: the recipe reads as a clean card until the
   // user clicks Edit, which reveals the inline editors, trash, and add
   // controls. After an AI verify the form goes clean again, so drop back to
   // the read view automatically.
-  const [editing, setEditing] = useState(false);
+  const [editMode, setEditing] = useState(false);
   useEffect(() => {
     if (!dirty) setEditing(false);
   }, [dirty]);
+  // Read-only while the AI rewrites it or it is being saved: anything typed
+  // then would be replaced, or called saved when it is not.
+  const editing = editMode && busy === null;
 
   const setIngredient = (i: number, v: string) =>
     onEdit((r) => ({ ...r, ingredients: r.ingredients.map((x, j) => (j === i ? v : x)) }));
@@ -256,7 +288,10 @@ function EditablePreview({
       {RECIPE_PHOTOS_ENABLED && (
         <ImagePicker
           value={image}
+          original={original}
           onChange={onImageChange}
+          onBusy={onPhotoBusy}
+          disabled={busy === "saving"}
           aiSource={() => ({ recipe })}
           label={chefMode ? "Blog header image" : "Recipe photo"}
           hint={
@@ -329,13 +364,14 @@ function EditablePreview({
             placeholder="Write as much or as little as you like…"
             rows={8}
             maxLength={20000}
+            disabled={busy === "saving"}
           />
           <FieldLine refusal={refusal} fields={["blog"]} />
         </section>
       )}
 
       <div className="row" style={{ marginTop: "auto", flexWrap: "wrap", gap: 8 }}>
-        {saved ? (
+        {saved && !photoBusy ? (
           <>
             <span className="muted" style={{ fontSize: 13, display: "inline-flex", alignItems: "center", gap: 5 }}>
               <Icon name="check" /> {chefMode ? "Published as Chef Payson" : "Saved to your Recipes"}
@@ -345,8 +381,8 @@ function EditablePreview({
         ) : (
           <>
             <button className="btn secondary" onClick={() => setEditing((v) => !v)} disabled={busy !== null}>
-              <Icon name={editing ? "check" : "pen"} />
-              {editing ? "Done editing" : "Edit"}
+              <Icon name={editMode ? "check" : "pen"} />
+              {editMode ? "Done editing" : "Edit"}
             </button>
             <div style={{ flex: 1 }} />
             {/* Tidy is a RECOMMENDATION after a hand edit, never a gate: the AI
@@ -358,17 +394,24 @@ function EditablePreview({
                 {busy === "tidying" ? "Verifying…" : "Verify & tidy with AI"}
               </button>
             )}
-            <button className="btn" onClick={onSave} disabled={busy !== null}>
+            <button className="btn" onClick={onSave} disabled={busy !== null || photoBusy}>
               {busy === "saving"
                 ? chefMode
                   ? "Publishing…"
                   : "Saving…"
                 : chefMode
-                  ? editId
+                  ? editId || savedOnce
                     ? "Update recipe"
                     : "Publish as Chef Payson"
-                  : "Save recipe"}
+                  : savedOnce
+                    ? "Save changes"
+                    : "Save recipe"}
             </button>
+            {(photoBusy || savedOnce) && (
+              <p className="muted save-note" role="status">
+                {photoBusy ? "You can save when the photo is ready." : "What you changed is not saved."}
+              </p>
+            )}
           </>
         )}
       </div>

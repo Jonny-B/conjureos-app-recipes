@@ -14,7 +14,7 @@ import {
   type ModRecipe,
 } from "../bridge/recipesApi";
 import { Dropdown, type DropdownOption } from "../components/Dropdown";
-import { costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
+import { UnsavedPhoto, costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
 import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
 import { Icon } from "../icons";
 import { plainError } from "../features/plainError";
@@ -590,13 +590,15 @@ function AdminPhotoActions({
 }) {
   const photo = usePhotoActions({
     subject: () => ({ recipe: { title: r.title, ingredients: r.ingredients }, category: r.category }),
+    original: r.imageOriginal,
+    recipeId: r.id,
     apply: async (url, ai) => {
       if (url === null) {
         await adminRemoveRecipeImage(r.id);
-        onChanged({ imageUrl: null, imageAi: false, imageCredit: null });
+        onChanged({ imageUrl: null, imageAi: false, imageCredit: null, imageOriginal: null });
       } else {
-        await adminSetRecipeImage(r.id, url);
-        onChanged({ imageUrl: url, imageAi: ai, imageCredit: null });
+        const imageOriginal = await adminSetRecipeImage(r.id, url);
+        onChanged({ imageUrl: url, imageAi: ai, imageCredit: null, imageOriginal });
       }
     },
   });
@@ -624,7 +626,13 @@ function AdminPhotoActions({
         </button>
       )}
       {photo.original && (
-        <button className="btn ghost" type="button" disabled={off} onClick={() => void photo.restoreOriginal()}>
+        <button
+          className="btn ghost"
+          type="button"
+          disabled={off}
+          onClick={() => void photo.restoreOriginal()}
+          title="Put back the person's own photo"
+        >
           <Icon name="clock-rotate-left" /> Original
         </button>
       )}
@@ -635,6 +643,7 @@ function AdminPhotoActions({
       )}
       {photo.busy && <span className="muted mod-photo-status">{photoBusyText(photo.busy)}</span>}
       {photo.error && <span className="mod-photo-error">{photo.error}</span>}
+      <UnsavedPhoto photo={photo} disabled={disabled} />
     </>
   );
 }

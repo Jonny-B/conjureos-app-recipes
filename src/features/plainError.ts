@@ -7,9 +7,11 @@ import { serverErrorCode } from "./refusal";
  * not the screen. Our own sentences (no status, no JSON) pass through as they
  * are; the raw text goes to the console.
  */
+export const PHOTO_LIMIT = "You have reached your photo limit. Remove a photo or try again later.";
+
 const BY_CODE: Record<string, string> = {
   banned: "Your access to Recipes has been removed.",
-  image_quota_exceeded: "You have reached your photo limit. Remove a photo or try again later.",
+  image_quota_exceeded: PHOTO_LIMIT,
   terms_required: "Accept the Recipes terms first, then try again.",
   not_found: "That recipe is not available any more.",
   rate_limited: "That was too many tries in a short time. Try again in a minute.",

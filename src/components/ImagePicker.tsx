@@ -1,22 +1,31 @@
+import { useEffect } from "react";
 import type { Recipe } from "../types";
-import { costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
+import { UnsavedPhoto, costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
+import { isAiPhotoUrl } from "../features/aiPhoto";
 import { Icon } from "../icons";
 
 /**
  * Pick one image for a recipe or a chef blog header. Every way in lives in
  * `usePhotoActions`: upload, upload & enhance with AI, enhance the current
- * photo, or generate one from scratch. The parent stores the URL; we only
- * hand it back.
+ * photo, or generate one from scratch. The parent stores the URL and the real
+ * photo kept under an AI one; we only hand them back.
  */
 export function ImagePicker({
   value,
+  original,
   onChange,
+  onBusy,
+  disabled = false,
   label,
   hint,
   aiSource,
 }: {
   value: string | undefined;
-  onChange: (url: string | undefined) => void;
+  original: string | undefined;
+  onChange: (url: string | undefined, original: string | undefined) => void;
+  /** A photo is being uploaded or made, so the recipe is not ready to save. */
+  onBusy: (busy: boolean) => void;
+  disabled?: boolean;
   label: string;
   hint?: string;
   /**
@@ -29,9 +38,13 @@ export function ImagePicker({
 }) {
   const photo = usePhotoActions({
     subject: () => aiSource?.() ?? { recipe: { title: "", ingredients: [] } },
-    apply: (url) => onChange(url ?? undefined),
+    original,
+    // The same rule recipes-db keeps on a saved recipe: an AI photo over a real one keeps it.
+    apply: (url, ai) => onChange(url ?? undefined, ai ? (original ?? (isAiPhotoUrl(value) ? undefined : value)) : undefined),
   });
-  const busy = photo.busy !== null;
+  const working = photo.busy !== null;
+  useEffect(() => onBusy(working), [working]);
+  const busy = working || disabled;
   const canEnhance = !!aiSource && photo.canEnhance;
   const canGenerate = !!aiSource && photo.canGenerate;
 
@@ -61,12 +74,12 @@ export function ImagePicker({
       {value ? (
         <div className="image-picker-preview">
           <img src={value} alt={label} />
-          {busy && <div className="image-picker-overlay"><div className="spinner" /></div>}
+          {working && <div className="image-picker-overlay"><div className="spinner" /></div>}
           <div className="image-picker-actions">
             <button className="btn secondary" onClick={photo.upload} disabled={busy} type="button">
               <Icon name="camera" /> Change
             </button>
-            {canEnhance && !photo.original && enhanceButton("Enhance with AI", () => void photo.enhanceExisting(value))}
+            {canEnhance && !isAiPhotoUrl(value) && enhanceButton("Enhance with AI", () => void photo.enhanceExisting(value))}
             {photo.original && (
               <button className="btn ghost" onClick={() => void photo.restoreOriginal()} disabled={busy} type="button">
                 <Icon name="clock-rotate-left" /> Use my original
@@ -81,7 +94,7 @@ export function ImagePicker({
       ) : (
         <>
           <button className="image-picker-drop" onClick={photo.upload} disabled={busy} type="button">
-            {busy ? (
+            {working ? (
               <><div className="spinner" /> <span>{photoBusyText(photo.busy!)}</span></>
             ) : (
               <><Icon name="camera" /> <span>Upload a photo</span></>
@@ -97,13 +110,14 @@ export function ImagePicker({
         </>
       )}
 
-      {busy && value && <p className="muted image-picker-status">{photoBusyText(photo.busy!)}</p>}
+      {working && value && <p className="muted image-picker-status">{photoBusyText(photo.busy!)}</p>}
       {photo.error && (
         <div className="status-banner error" style={{ marginTop: 8 }}>
           <Icon name="triangle-exclamation" />
           <span>{photo.error}</span>
         </div>
       )}
+      <UnsavedPhoto photo={photo} disabled={disabled} />
     </div>
   );
 }

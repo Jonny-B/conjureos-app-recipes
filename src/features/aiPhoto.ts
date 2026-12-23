@@ -16,11 +16,12 @@
  *      client-sent flag.
  */
 import type { Recipe } from "../types";
-import { uploadRecipeImage } from "../bridge/recipesApi";
+import { imageRoom, uploadRecipeImage } from "../bridge/recipesApi";
 import { vfs } from "../bridge/vfs";
 import { ensureTermsAccepted } from "./terms";
 import { splitIngredient } from "./recipeLook";
 import { preparePhoto } from "./capture";
+import { PHOTO_LIMIT } from "./plainError";
 
 /**
  * The quality tier asked of ConjureOS (owner decision, 2026-09-24). The
@@ -195,28 +196,59 @@ export async function stampAiMark(dataUrl: string, markText: string = AI_MARK_TE
   return out.slice(out.indexOf(",") + 1);
 }
 
+/** An AI photo that has been paid for, on its way to the recipe. */
+export interface PaidPhoto {
+  image: GeneratedImage;
+  mark: string;
+  stamped?: string;
+  url?: string;
+}
+
+/** Everything that would stop the photo being saved, asked before it is paid for. */
+async function beforeSpend(): Promise<void> {
+  await ensureTermsAccepted();
+  if (!(await imageRoom())) throw new Error(PHOTO_LIMIT);
+}
+
 /**
- * Generate, stamp and upload a photo for a recipe. Returns the public URL,
- * ready to put on the recipe (own recipe: `imageUrl` on save; an admin on any
- * recipe: `adminSetRecipeImage`). Throws with a readable message on failure.
+ * Make a photo for a recipe. Paid once this returns; `storePaidPhoto` turns it
+ * into a URL. Throws with a readable message on failure.
  */
 export async function generateRecipePhoto(
   recipe: Pick<Recipe, "title" | "ingredients">,
   category?: string | null,
-): Promise<{ url: string; credits: number | null }> {
+): Promise<PaidPhoto> {
   const gen = bridge()?.image?.generate;
   if (!gen) throw new Error("AI images aren't available here yet (ConjureOS desktop only).");
-  // Terms BEFORE the spend: asking at upload time meant someone who declined
-  // had already paid for an image that could never be saved.
-  await ensureTermsAccepted();
+  await beforeSpend();
   const image = await gen({ prompt: recipePhotoPrompt(recipe, category), option: AI_PHOTO_OPTION });
-  const b64 = (await vfs.read(image.path)).replace(/^data:[^,]*,/, "");
-  const stamped = await stampAiMark(`data:${image.mediaType};base64,${b64}`);
-  const url = await uploadRecipeImage("image/jpeg", stamped, { ai: true });
-  // The generated original sits in this app's own folder; the stamped copy is
-  // the one we keep, so the unmarked file goes.
-  vfs.rm(image.path).catch(() => {});
-  return { url, credits: image.credits };
+  return { image, mark: AI_MARK_TEXT };
+}
+
+/**
+ * Stamp and upload a paid photo, and return its public URL, ready to put on
+ * the recipe (own recipe: `imageUrl` on save; an admin on any recipe:
+ * `adminSetRecipeImage`). Costs nothing, so a failure here is tried again with
+ * the same `paid`.
+ */
+export async function storePaidPhoto(paid: PaidPhoto): Promise<string> {
+  if (!paid.stamped) {
+    const b64 = (await vfs.read(paid.image.path)).replace(/^data:[^,]*,/, "");
+    paid.stamped = await stampAiMark(`data:${paid.image.mediaType};base64,${b64}`, paid.mark);
+  }
+  paid.url ??= await uploadRecipeImage("image/jpeg", paid.stamped, { ai: true });
+  dropPaidPhoto(paid);
+  return paid.url;
+}
+
+/** The unmarked file sits in this app's own folder; the stamped copy is the one kept. */
+export function dropPaidPhoto(paid: PaidPhoto): void {
+  vfs.rm(paid.image.path).catch(() => {});
+}
+
+/** recipes-db files an AI image under an `ai-` key, and that is how it is told from a photo. */
+export function isAiPhotoUrl(url: string | null | undefined): boolean {
+  return /\/recipe-images\/(?:[^?]*\/)?ai-[^/?]+/.test(url ?? "");
 }
 
 /** A photo already on a recipe, fetched and downscaled so it can be enhanced. */
@@ -235,8 +267,8 @@ export async function photoFromUrl(url: string): Promise<{ mediaType: string; ba
 
 /**
  * Enhance a real photo: send it to ConjureOS's image EDIT with the fidelity
- * prompt, stamp the result "AI-enhanced", and upload it flagged `ai` (it is
- * AI-altered, so the recipe gets the "AI image" pill too). Returns the URL.
+ * prompt. It is stamped "AI-enhanced" and uploaded flagged `ai` (it is
+ * AI-altered, so the recipe gets the "AI image" pill too) by `storePaidPhoto`.
  *
  * The photo should already be downscaled (`preparePhoto`: 1280px JPEG),
  * which keeps the input — and so the input side of the price — small.
@@ -244,20 +276,15 @@ export async function photoFromUrl(url: string): Promise<{ mediaType: string; ba
 export async function enhanceRecipePhoto(
   photo: { mediaType: string; base64: string },
   recipe: Pick<Recipe, "title">,
-): Promise<{ url: string; credits: number | null }> {
+): Promise<PaidPhoto> {
   const edit = bridge()?.image?.edit;
   if (!edit) throw new Error("Enhancing photos needs a newer ConjureOS (desktop, 0.141 or later).");
-  // Terms BEFORE the spend, as for generating.
-  await ensureTermsAccepted();
+  await beforeSpend();
   const image = await edit({
     image: photo.base64,
     mediaType: photo.mediaType,
     prompt: recipeEnhancePrompt(recipe),
     option: AI_PHOTO_OPTION,
   });
-  const b64 = (await vfs.read(image.path)).replace(/^data:[^,]*,/, "");
-  const stamped = await stampAiMark(`data:${image.mediaType};base64,${b64}`, AI_ENHANCED_MARK_TEXT);
-  const url = await uploadRecipeImage("image/jpeg", stamped, { ai: true });
-  vfs.rm(image.path).catch(() => {});
-  return { url, credits: image.credits };
+  return { image, mark: AI_ENHANCED_MARK_TEXT };
 }

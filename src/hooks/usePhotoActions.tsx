@@ -3,15 +3,20 @@ import type { Recipe } from "../types";
 import { preparePhoto } from "../features/capture";
 import { uploadRecipeImage } from "../bridge/recipesApi";
 import {
+  AI_ENHANCED_MARK_TEXT,
   aiPhotoCost,
+  dropPaidPhoto,
   enhanceRecipePhoto,
   generateRecipePhoto,
   isAiEnhanceAvailable,
   isAiPhotoAvailable,
   photoFromUrl,
+  storePaidPhoto,
+  type PaidPhoto,
 } from "../features/aiPhoto";
 import { ensureTermsAccepted } from "../features/terms";
 import { plainError } from "../features/plainError";
+import { Icon } from "../icons";
 
 /**
  * The three ways a recipe gets its photo, in one place, so every surface
@@ -26,12 +31,15 @@ import { plainError } from "../features/plainError";
  *   - **Generate** one from scratch from the title and ingredients, stamped
  *     "AI-generated".
  *
- * Each surface only says how a finished URL is saved (`apply`). The ORIGINAL
- * of an enhanced photo is kept in `original` so it is one tap away: an
- * edit model can "improve" the food itself, and the person photographed
- * their own dinner.
+ * Each surface says how a finished URL is saved (`apply`) and which photo is
+ * kept under the AI one (`original`): an edit model can "improve" the food
+ * itself, and the person photographed their own dinner. recipes-db holds it on
+ * a saved recipe, so it can be put back any day and on any device.
+ *
+ * An AI photo is paid for before it is uploaded, so one that could not be
+ * saved is held (`unsaved`) and saved again without paying again.
  */
-export type PhotoOp = "uploading" | "enhancing" | "generating" | "removing";
+export type PhotoOp = "uploading" | "saving" | "enhancing" | "generating" | "removing";
 
 export interface PhotoSubject {
   recipe: Pick<Recipe, "title" | "ingredients">;
@@ -49,20 +57,34 @@ export function costTag(cost: number | null, ceiling: boolean) {
   return label ? <span className="ai-cost"> · {label}</span> : null;
 }
 
+/** Paid photos still to be saved, by recipe, so leaving the recipe does not lose one. */
+const heldPhotos = new Map<string, PaidPhoto>();
+
 export function usePhotoActions({
   subject,
   apply,
+  original = null,
+  recipeId,
 }: {
   /** Read at click time, so it reflects the latest edits. */
   subject: () => PhotoSubject;
   /** Save the new photo (null removes it); `ai` marks an AI-made/altered one. */
   apply: (url: string | null, ai: boolean) => Promise<void> | void;
+  /** The real photo kept under the AI one on the recipe. */
+  original?: string | null;
+  /** The saved recipe this is for; none for one still being written. */
+  recipeId?: string;
 }) {
+  // A photo can take a minute, and what it is applied to has moved on by then.
+  const latest = useRef(apply);
+  latest.current = apply;
   const inputRef = useRef<HTMLInputElement | null>(null);
   const pendingEnhance = useRef(false);
   const [busy, setBusy] = useState<PhotoOp | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [original, setOriginal] = useState<string | null>(null);
+  /** True once this visit's enhance is on the recipe, to ask whether it still looks like the dish. */
+  const [enhanced, setEnhanced] = useState(false);
+  const [unsaved, setUnsaved] = useState<PaidPhoto | null>(() => (recipeId && heldPhotos.get(recipeId)) || null);
   const canGenerate = isAiPhotoAvailable();
   const canEnhance = isAiEnhanceAvailable();
   const [generateCost, setGenerateCost] = useState<number | null>(null);
@@ -85,12 +107,46 @@ export function usePhotoActions({
     }
   };
 
-  const enhance = async (photo: { mediaType: string; base64: string }, originalUrl: string) => {
+  const hold = (paid: PaidPhoto | null) => {
+    if (recipeId && paid) heldPhotos.set(recipeId, paid);
+    else if (recipeId) heldPhotos.delete(recipeId);
+    setUnsaved(paid);
+  };
+
+  /** Everything after the spend: until the photo is on the recipe, it is held. */
+  const place = async (paid: PaidPhoto) => {
+    if (unsaved && unsaved !== paid) dropPaidPhoto(unsaved);
+    hold(paid);
+    await latest.current(await storePaidPhoto(paid), true);
+    hold(null);
+    setEnhanced(paid.mark === AI_ENHANCED_MARK_TEXT);
+  };
+
+  /** A real photo, chosen over any AI one still waiting to be saved. */
+  const applyOwn = async (url: string) => {
+    await latest.current(url, false);
+    setEnhanced(false);
+    if (unsaved) dropPaidPhoto(unsaved);
+    hold(null);
+  };
+
+  const saveAgain = async () => {
+    if (!unsaved) return;
+    setError(null);
+    setBusy("saving");
+    try {
+      await place(unsaved);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const enhance = async (photo: { mediaType: string; base64: string }) => {
     setBusy("enhancing");
     try {
-      const { url } = await enhanceRecipePhoto(photo, subject().recipe);
-      setOriginal(originalUrl);
-      await apply(url, true);
+      await place(await enhanceRecipePhoto(photo, subject().recipe));
     } catch (e) {
       // The original is already in place, so a failed enhance loses nothing.
       fail(e);
@@ -109,18 +165,15 @@ export function usePhotoActions({
     setError(null);
     setBusy("uploading");
     let photo: { mediaType: string; base64: string };
-    let url: string;
     try {
       photo = await preparePhoto(file);
-      url = await uploadRecipeImage(photo.mediaType, photo.base64);
-      setOriginal(null);
-      await apply(url, false);
+      await applyOwn(await uploadRecipeImage(photo.mediaType, photo.base64));
     } catch (err) {
       fail(err);
       setBusy(null);
       return;
     }
-    if (andEnhance) await enhance(photo, url);
+    if (andEnhance) await enhance(photo);
     else setBusy(null);
   };
 
@@ -149,7 +202,7 @@ export function usePhotoActions({
       setBusy(null);
       return;
     }
-    await enhance(photo, url);
+    await enhance(photo);
   };
 
   const generate = async () => {
@@ -162,9 +215,7 @@ export function usePhotoActions({
     if (!(await termsFirst())) return;
     setBusy("generating");
     try {
-      const { url } = await generateRecipePhoto(recipe, category);
-      setOriginal(null);
-      await apply(url, true);
+      await place(await generateRecipePhoto(recipe, category));
     } catch (e) {
       fail(e);
     } finally {
@@ -176,8 +227,8 @@ export function usePhotoActions({
     setError(null);
     setBusy("removing");
     try {
-      setOriginal(null);
-      await apply(null, false);
+      await latest.current(null, false);
+      setEnhanced(false);
     } catch (e) {
       fail(e);
     } finally {
@@ -188,12 +239,10 @@ export function usePhotoActions({
   /** Put the un-enhanced original back. */
   const restoreOriginal = async () => {
     if (!original) return;
-    const url = original;
     setError(null);
-    setBusy("uploading");
+    setBusy("saving");
     try {
-      await apply(url, false);
-      setOriginal(null);
+      await applyOwn(original);
     } catch (e) {
       fail(e);
     } finally {
@@ -215,6 +264,9 @@ export function usePhotoActions({
     busy,
     error,
     original,
+    enhanced,
+    unsaved: unsaved !== null,
+    saveAgain,
     canGenerate,
     canEnhance,
     generateCost,
@@ -234,11 +286,27 @@ export function photoBusyText(op: PhotoOp): string {
   switch (op) {
     case "uploading":
       return "Uploading…";
+    case "saving":
+      return "Saving the photo…";
     case "enhancing":
-      return "Enhancing your photo — this can take up to a minute. It will be marked “AI-enhanced”.";
+      return "Enhancing your photo. This can take up to a minute. It will be marked “AI-enhanced”.";
     case "generating":
-      return "Generating a photo — this can take up to a minute. It will be marked “AI-generated”.";
+      return "Generating a photo. This can take up to a minute. It will be marked “AI-generated”.";
     case "removing":
       return "Removing the photo…";
   }
+}
+
+/** A photo that was paid for and is not on the recipe: the way to save it, at no cost. */
+export function UnsavedPhoto({ photo, disabled }: { photo: ReturnType<typeof usePhotoActions>; disabled?: boolean }) {
+  if (!photo.unsaved || photo.busy) return null;
+  return (
+    <div className="status-banner unsaved-photo">
+      <Icon name="circle-info" />
+      <span>Your AI photo is made and paid for, but it is not on the recipe. Saving it again costs nothing.</span>
+      <button className="btn secondary" type="button" onClick={() => void photo.saveAgain()} disabled={disabled}>
+        Try saving it again
+      </button>
+    </div>
+  );
 }
