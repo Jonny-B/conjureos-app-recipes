@@ -16,7 +16,7 @@
  * write instead of letting the write fail.
  */
 
-export const TERMS_VERSION = "2026-10-01";
+export const TERMS_VERSION = "2026-12-23";
 
 export const TERMS_TITLE = "Recipes terms for your content";
 
@@ -29,7 +29,7 @@ export const TERMS_BODY: string[] = [
   "AI-generated images are marked \"AI-generated\" on the image itself. Don't remove or hide that mark, and don't present an AI image as a real photograph of your cooking.",
   "Don't add anything unlawful, hateful, harassing, sexually explicit, dangerous (including unsafe food-handling advice), or that impersonates someone else.",
   "ConjureOS LLC may review, edit, hide or remove any content, and may suspend or remove your access to Recipes, at any time and for any reason, including a breach of these terms. Removing your access to Recipes does not affect the rest of your ConjureOS account.",
-  "When you use an AI feature (turning text or photos into a recipe, checking a recipe, or making or improving a photo), what you give it is sent through ConjureOS to Anthropic, our AI provider, or to your own AI provider if you have added a key in ConjureOS Settings. Anthropic does not train its models on it.",
+  "When you use an AI feature, what you give it is sent through ConjureOS to an AI provider. Making or improving a photo goes to OpenAI: your image prompts, and any image you ask to edit. Every other AI feature, such as turning text or photos into a recipe or checking a recipe, goes to Anthropic, or to your own AI provider if you have added a key in ConjureOS Settings. Anthropic does not train its models on it.",
   "Recipes and nutrition information are provided for general information only, and anything the AI writes or estimates, including nutrition figures, can be wrong. Check ingredients for allergies and cook food safely; ConjureOS LLC is not responsible for the outcome of any recipe.",
   "To report content that breaks these terms or infringes your rights, use Report in ConjureOS or email abuse@conjureos.com. Copyright notices follow the ConjureOS DMCA policy (www.conjureos.com/dmca.html).",
   "We may update these terms. If we do, Recipes will ask you to accept the new version before you add more content.",
@@ -64,6 +64,11 @@ export function hasAcceptedCurrentTerms(): boolean {
   return acceptedVersion === TERMS_VERSION;
 }
 
+/** They said yes to an earlier version, so this is a change to them, not the first time. */
+export function hasAcceptedOlderTerms(): boolean {
+  return !!acceptedVersion && !hasAcceptedCurrentTerms();
+}
+
 export class TermsDeclinedError extends Error {
   constructor() {
     super("You need to accept the Recipes terms before adding recipes or photos.");
@@ -71,9 +76,19 @@ export class TermsDeclinedError extends Error {
   }
 }
 
-/** The role check at startup may have failed, so what was accepted is looked up again when it matters. */
+/**
+ * Whether the current terms are accepted, asking the server again unless the
+ * answer is already yes: the role check at startup may have failed, or they
+ * may have been accepted on another device since.
+ */
 async function accepted(): Promise<boolean> {
-  if (!known && lookup) setAcceptedTermsVersion(await lookup());
+  if (!hasAcceptedCurrentTerms() && lookup) {
+    try {
+      setAcceptedTermsVersion(await lookup());
+    } catch (e) {
+      if (!known) throw e;
+    }
+  }
   return hasAcceptedCurrentTerms();
 }
 
@@ -108,7 +123,7 @@ export async function termsForRequest(): Promise<void> {
     ? await Promise.race([answer, new Promise<null>((r) => setTimeout(() => r(null), REQUEST_WAIT_MS))])
     : null;
   if (said === false) throw new TermsDeclinedError();
-  if (!said) throw new Error("Open Recipes and accept its terms first, then ask again.");
+  if (!said) throw new Error("Open Recipes, choose Recipe terms under the cog and accept, then ask again.");
 }
 
 /**

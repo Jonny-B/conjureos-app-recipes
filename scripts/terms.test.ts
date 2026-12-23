@@ -1,11 +1,11 @@
 /**
  * The Recipes terms, asked before anything is saved or paid for (bug hunt D8
- * R10, R18). Plain tsx; the bridge and the observer that says whether this app
+ * R10, R18, L7 and review S4). Plain tsx; the bridge and the observer that says whether this app
  * can be seen are stubbed.
  */
 import { addRecipe } from "../src/bridge/recipesApi";
 import { registerActions } from "../src/bridge/actions";
-import { TERMS_VERSION, registerTermsOpener, setAcceptedTermsVersion } from "../src/features/terms";
+import { TERMS_BODY, TERMS_VERSION, registerTermsOpener, setAcceptedTermsVersion } from "../src/features/terms";
 
 let failures = 0;
 const ok = (cond: boolean, what: string, got: unknown = ""): void => {
@@ -103,12 +103,29 @@ async function main(): Promise<void> {
   press = null;
   seen(false);
   writes.length = 0;
-  const first = "Open Recipes and accept its terms first, then ask again.";
+  const first = "Open Recipes, choose Recipe terms under the cog and accept, then ask again.";
   const read = await quick(handlers.importRecipeFromImage!(photo));
   ok(read === first, "R10 a photo from Chat is answered at once, in words", read);
   ok(aiCalls === 0, "R10 and is not read, so nothing is charged", aiCalls);
   const added = await quick(handlers.addRecipe!(recipe));
   ok(added === first && writes.length === 0, "R10 so is a recipe from another app", added);
+
+  // Review S4: accepted since, on another device. The copy out of sight asks the server again.
+  serverTerms = TERMS_VERSION;
+  const later = await quick(handlers.addRecipe!(recipe));
+  ok(later === "ok" && writes.length === 1, "S4 terms accepted elsewhere are found", later);
+  // An older version is not this one, and a server that cannot say does not count as a yes.
+  setAcceptedTermsVersion("2026-09-23");
+  roleDown = true;
+  const stale = await quick(handlers.addRecipe!(recipe));
+  ok(stale === first && writes.length === 1, "S4 with the server down the older answer stands", stale);
+  roleDown = false;
+
+  // L7: who does what, in the privacy policy's words.
+  const ai = TERMS_BODY.filter((p) => /AI provider/.test(p));
+  ok(TERMS_BODY.length === 11 && ai.length === 1, "one paragraph says where AI input goes", ai.length);
+  ok(/photo[^.]*goes to OpenAI: your image prompts, and any image you ask to edit\./.test(ai[0]!), "L7 photos go to OpenAI", ai[0]);
+  ok(/goes to Anthropic, or to your own AI provider/.test(ai[0]!), "L7 and the rest to Anthropic", ai[0]);
 
   console.warn = warn;
   if (!failures) console.log("terms.test: ok");

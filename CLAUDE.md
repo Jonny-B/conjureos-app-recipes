@@ -265,7 +265,7 @@ Backend half lives in ConjureOS `recipes-db` + migration `157_recipes_moderation
   input goes and that AI can be wrong, 0.59.2). The app asks before the first
   save/upload/AI photo and shows the text under the cog's "Recipe terms";
   recipes-db refuses `add`, `update`, `chefUpsert` and `uploadImage` until
-  accepted. Bump `TERMS_VERSION` (now `2026-10-01`) when the text changes and
+  accepted. Bump `TERMS_VERSION` (now `2026-12-23`) when the text changes and
   everyone is asked again.
 - **AI photos** (`src/features/aiPhoto.ts`): ConjureOS `ai.image.generate`
   (desktop only; billed to the requesting user's credits, an admin's own for

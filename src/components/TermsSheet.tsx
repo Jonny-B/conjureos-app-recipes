@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useSheetDialog } from "../hooks/useSheetDialog";
 import { acceptTerms } from "../bridge/recipesApi";
-import { TERMS_BODY, TERMS_TITLE, TERMS_VERSION, hasAcceptedCurrentTerms, setAcceptedTermsVersion } from "../features/terms";
+import { TERMS_BODY, TERMS_TITLE, TERMS_VERSION, hasAcceptedCurrentTerms, hasAcceptedOlderTerms, setAcceptedTermsVersion } from "../features/terms";
 import { plainError } from "../features/plainError";
 
 /**
@@ -12,6 +12,9 @@ export function TermsSheet({ onClose, asking }: { onClose: (accepted: boolean) =
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const accepted = hasAcceptedCurrentTerms();
+  // A double click on Save opens this with its first click; the second must not answer it.
+  const [opened] = useState(() => Date.now());
+  const justOpened = () => Date.now() - opened < 500;
   // Escape is "Not now", as a tap outside is; neither closes it mid-save.
   const dialog = useSheetDialog<HTMLDivElement>(busy ? null : () => onClose(false));
 
@@ -30,7 +33,11 @@ export function TermsSheet({ onClose, asking }: { onClose: (accepted: boolean) =
   };
 
   return (
-    <div className="sheet-overlay" onClick={() => !busy && onClose(false)}>
+    <div
+      className="sheet-overlay"
+      onClickCapture={(e) => e.detail > 1 && justOpened() && e.stopPropagation()}
+      onClick={() => !busy && !justOpened() && onClose(false)}
+    >
       <div
         ref={dialog}
         className="settings-sheet terms-sheet"
@@ -44,7 +51,11 @@ export function TermsSheet({ onClose, asking }: { onClose: (accepted: boolean) =
           {TERMS_TITLE}
         </h3>
         {asking && (
-          <p className="terms-lede">Before you add your first recipe or photo, please read and accept these terms.</p>
+          <p className="terms-lede">
+            {hasAcceptedOlderTerms()
+              ? "These terms have changed since you accepted them. Please read and accept them before you add more."
+              : "Before you add your first recipe or photo, please read and accept these terms."}
+          </p>
         )}
         <div className="terms-body">
           {TERMS_BODY.map((p, i) => (
