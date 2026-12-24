@@ -289,9 +289,12 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
   );
 }
 
-const purgedText = (r: Purged): string =>
+export const purgedText = (r: Purged): string =>
   `Deleted ${r.recipesDeleted} recipe(s) and ${r.imagesRemoved} image file(s).` +
-  (r.imagesKept ? ` ${r.imagesKept} image file(s) were kept, because other people's recipes show them.` : "");
+  (r.recipesHeld ? ` ${r.recipesHeld} recipe(s) were kept, because they are under a legal hold for a report. They are already out of sight.` : "") +
+  (r.imagesKept
+    ? ` ${r.imagesKept} image file(s) were kept, because ${r.recipesHeld ? "those recipes or other people's" : "other people's recipes"} show them.`
+    : "");
 
 /**
  * The per-user actions, behind a ••• so a slip of the finger can't ban

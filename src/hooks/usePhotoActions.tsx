@@ -156,7 +156,7 @@ export function usePhotoActions({
   const enhance = async (photo: { mediaType: string; base64: string }) => {
     work.set({ busy: "enhancing" });
     // The original is already in place, so a failed enhance loses nothing.
-    await place(await enhanceRecipePhoto(photo, subject().recipe));
+    await place(await enhanceRecipePhoto(photo, subject().recipe, recipeId));
   };
 
   const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -201,7 +201,7 @@ export function usePhotoActions({
       if (!recipe.title.trim()) throw new Error("Give the recipe a title first, so the image has something to show.");
       await ensureTermsAccepted();
       work.set({ busy: "generating" });
-      await place(await generateRecipePhoto(recipe, category));
+      await place(await generateRecipePhoto(recipe, category, recipeId));
     });
 
   const remove = () =>

@@ -7,7 +7,7 @@ import { ErrorBanner } from "./ErrorBanner";
 import { ImagePicker } from "./ImagePicker";
 import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
 import { Icon } from "../icons";
-import { refusalFrom, type RecipeRefusal } from "../features/refusal";
+import { isKeptAsIs, refusalFrom, type RecipeRefusal } from "../features/refusal";
 import { mayHaveWorked, plainError, UNSURE } from "../features/plainError";
 import { RECIPE_LIMITS, servingsFrom } from "../features/recipeLimits";
 import { withServings } from "../features/scaling";
@@ -163,7 +163,7 @@ export function RecipeEditor({
         // A new recipe saved twice is two; an edit saved twice is the same edit.
         const unsure = !savedId && mayHaveWorked(e);
         setError(unsure ? UNSURE : plainError(e));
-        setFailed(unsure ? null : "save");
+        setFailed(unsure || isKeptAsIs(e) ? null : "save");
       }
     } finally {
       setBusy(null);

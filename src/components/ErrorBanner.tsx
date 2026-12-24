@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from "react";
 import { Icon } from "../icons";
 import { mayHaveWorked, plainError, UNSURE } from "../features/plainError";
+import { isKeptAsIs } from "../features/refusal";
 
 /**
  * The app's one way of telling a user a thing they asked for did not happen.
@@ -25,11 +26,11 @@ export function useActionError(): {
   clear: () => void;
   /** Run a mutation; on failure surface the message instead of swallowing it. */
   run: (fn: () => Promise<unknown>) => Promise<void>;
-  /** Does what failed over. Absent when it may have worked: twice is two copies. */
+  /** Does what failed over. Absent when it may have worked (twice is two copies), or never will. */
   retry?: () => void;
 } {
   const [error, setError] = useState<string | null>(null);
-  const [unsure, setUnsure] = useState(false);
+  const [once, setOnce] = useState(false);
   const failed = useRef<() => Promise<unknown>>();
   const clear = useCallback(() => setError(null), []);
   const run = useCallback(async (fn: () => Promise<unknown>) => {
@@ -38,14 +39,14 @@ export function useActionError(): {
       await fn();
     } catch (e) {
       failed.current = fn;
-      setUnsure(mayHaveWorked(e));
+      setOnce(mayHaveWorked(e) || isKeptAsIs(e));
       setError(mayHaveWorked(e) ? UNSURE : errText(e));
     }
   }, []);
   const retry = useCallback(() => {
     if (failed.current) void run(failed.current);
   }, [run]);
-  return { error, clear, run, retry: unsure ? undefined : retry };
+  return { error, clear, run, retry: once ? undefined : retry };
 }
 
 /** A load that failed: what is missing, why, and Try again. Stays until it works. */

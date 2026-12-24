@@ -3,9 +3,10 @@
  * R1, R4, R11, R14 and review M2). The buttons themselves are in screens.browser.test.ts.
  * Plain tsx; the bridge is stubbed.
  */
-import { addRecipe, publishChefRecipe, setOwnRecipeImage, updateRecipe } from "../src/bridge/recipesApi";
+import { addRecipe, adminPurgeUserContent, publishChefRecipe, setFavorite, setOwnRecipeImage, updateRecipe } from "../src/bridge/recipesApi";
 import { registerActions } from "../src/bridge/actions";
-import { generateRecipePhoto, isAiPhotoUrl } from "../src/features/aiPhoto";
+import { enhanceRecipePhoto, generateRecipePhoto, isAiPhotoUrl } from "../src/features/aiPhoto";
+import { plainError } from "../src/features/plainError";
 
 let failures = 0;
 const ok = (cond: boolean, what: string, got: unknown = ""): void => {
@@ -21,6 +22,9 @@ const recipe = { title: "Soup", difficulty: "easy" as const, cookTime: 10, servi
 let calls: { action: string; recipe?: Record<string, unknown> }[] = [];
 let room: () => unknown = () => ({ room: true });
 let made = 0;
+/** What recipes-db says to a change, when it will not make it, and to a purge. */
+let refused: string | null = null;
+let purge: unknown = {};
 let handlers: Record<string, (p?: unknown) => Promise<unknown>> = {};
 g.__conjureos = {
   ai: { image: { generate: async () => ({ path: `/out-${++made}.png`, mediaType: "image/png", bytes: 1, credits: 8 }) } },
@@ -29,6 +33,8 @@ g.__conjureos = {
     invoke: async (_a: string, _n: string, p: { action: string; recipe?: Record<string, unknown> }) => {
       calls.push(p);
       if (p.action === "imageRoom") return room();
+      if (p.action === "adminPurgeUserContent") return purge;
+      if (refused && p.action === "update") throw new Error(refused);
       const row = { id: "r1", ...recipe, imageUrl: `${IMG}ai-1.jpg`, imageAi: true, imageOriginal: `${IMG}mine.jpg`, createdAt: "2026-12-01" };
       return p.action === "list" ? { recipes: [row] } : { recipe: row };
     },
@@ -83,6 +89,41 @@ async function main(): Promise<void> {
     "M2 a changed photo goes with the one it replaces", calls,
   );
   ok(calls[2]!.recipe!.imageUrl === holding.imageUrl && calls[2]!.recipe!.imageOriginal === holding.imageOriginal, "a new post has its photo", calls[2]);
+
+  // Bug hunt D11 SB2: a recipe kept as it is. Nothing is paid for one that recipes-db will not change.
+  const warn = console.warn;
+  console.warn = () => {};
+  const why = async (p: Promise<unknown>) => p.then(() => "ok", plainError);
+  const LOCKED = "This recipe can't be changed right now.";
+  const said409 = (error: string) => `Remote action failed (HTTP 409): {"error":"${error}","message":"For the server's own screens."}`;
+  room = () => {
+    throw new Error(said409("recipe_locked"));
+  };
+  made = 0;
+  calls = [];
+  ok((await why(generateRecipePhoto(recipe, null, "held"))) === LOCKED && made === 0, "SB2 the server says it is locked, nothing paid for", made);
+  ok(calls.length === 1 && (calls[0] as { id?: string }).id === "held", "SB2 the question names the recipe", calls);
+  g.__conjureos = { ...(g.__conjureos as object), ai: { image: { ...(g.__conjureos as any).ai.image, edit: async () => void made++ } } };
+  ok((await why(enhanceRecipePhoto({ mediaType: "image/jpeg", base64: "" }, recipe, "held"))) === LOCKED && made === 0, "SB2 nor is one enhanced", made);
+  room = () => ({ room: true });
+  ok((await why(generateRecipePhoto(recipe, null, "held"))) === "ok" && made === 1, "SB2 it is made once the server says it can be", made);
+  ok((await why(generateRecipePhoto(recipe))) === "ok" && !("id" in calls[calls.length - 1]!), "SB2 so does one not saved yet", calls);
+
+  // A recipes-db that does not look at the id: known from the change it refused, until one goes through.
+  made = 0;
+  refused = said409("recipe_held");
+  ok(/under a legal hold/.test(await why(updateRecipe("r1", recipe))), "SB2 an admin reads why");
+  await setFavorite("r1", true);
+  ok(/under a legal hold/.test(await why(generateRecipePhoto(recipe, null, "r1"))) && made === 0, "SB2 no photo after a refused change, a favourite in between or not", made);
+  refused = null;
+  await updateRecipe("r1", recipe);
+  ok((await why(generateRecipePhoto(recipe, null, "r1"))) === "ok" && made === 1, "SB2 and again once it can be changed", made);
+  console.warn = warn;
+
+  purge = { recipesDeleted: 3, recipesHeld: 1, imagesRemoved: 2, imagesKept: 1 };
+  ok((await adminPurgeUserContent("u", {})).recipesHeld === 1, "SB2 how many were kept is read");
+  purge = { recipesDeleted: 3, imagesRemoved: 2, imagesKept: 1 };
+  ok((await adminPurgeUserContent("u", {})).recipesHeld === 0, "SB2 an older recipes-db kept none");
 
   // The kept photo is this person's, not something to hand to other apps.
   await registerActions();

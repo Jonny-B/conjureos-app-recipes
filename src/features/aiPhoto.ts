@@ -205,22 +205,24 @@ export interface PaidPhoto {
 }
 
 /** Everything that would stop the photo being saved, asked before it is paid for. */
-async function beforeSpend(): Promise<void> {
+async function beforeSpend(recipeId?: string): Promise<void> {
   await ensureTermsAccepted();
-  if (!(await imageRoom())) throw new Error(PHOTO_LIMIT);
+  if (!(await imageRoom(recipeId))) throw new Error(PHOTO_LIMIT);
 }
 
 /**
  * Make a photo for a recipe. Paid once this returns; `storePaidPhoto` turns it
- * into a URL. Throws with a readable message on failure.
+ * into a URL. Throws with a readable message on failure. `recipeId` is the
+ * saved recipe it is for, when there is one: some cannot be changed.
  */
 export async function generateRecipePhoto(
   recipe: Pick<Recipe, "title" | "ingredients">,
   category?: string | null,
+  recipeId?: string,
 ): Promise<PaidPhoto> {
   const gen = bridge()?.image?.generate;
   if (!gen) throw new Error("AI images aren't available here yet (ConjureOS desktop only).");
-  await beforeSpend();
+  await beforeSpend(recipeId);
   const image = await gen({ prompt: recipePhotoPrompt(recipe, category), option: AI_PHOTO_OPTION });
   return { image, mark: AI_MARK_TEXT };
 }
@@ -276,10 +278,11 @@ export async function photoFromUrl(url: string): Promise<{ mediaType: string; ba
 export async function enhanceRecipePhoto(
   photo: { mediaType: string; base64: string },
   recipe: Pick<Recipe, "title">,
+  recipeId?: string,
 ): Promise<PaidPhoto> {
   const edit = bridge()?.image?.edit;
   if (!edit) throw new Error("Enhancing photos needs a newer ConjureOS (desktop, 0.141 or later).");
-  await beforeSpend();
+  await beforeSpend(recipeId);
   const image = await edit({
     image: photo.base64,
     mediaType: photo.mediaType,

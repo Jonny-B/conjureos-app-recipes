@@ -97,6 +97,9 @@ export interface Row {
 const isAi = (url: string | null) => !!url && /\/ai-[^/]+$/.test(url);
 const refusal = (status: number, error: string) => new Error(`Remote action failed (HTTP ${status}): {"error":"${error}"}`);
 
+/** What recipes-db refuses for a recipe kept for a report; favourites and cooking it still go through. */
+const CHANGES = ["update", "chefUpsert", "delete", "adminDeleteRecipe", "adminSetRecipeImage", "adminRemoveRecipeImage"];
+
 /** What ConjureOS says itself, before anything is sent: its sentence and its code. */
 export const kernelError = (code: string, message: string) => Object.assign(new Error(message), { code });
 
@@ -111,6 +114,10 @@ export class FakeServer {
   terms: string | null = TERMS_VERSION;
   role = "user";
   room = true;
+  /** Ids of recipes kept for a report. */
+  held = new Set<string>();
+  /** Whether imageRoom looks at the recipe it is asked for; the first recipes-db with holds does not. */
+  roomKnowsHeld = true;
   /** Accounts that have opened Recipes, newest first; test accounts are left out of what an admin sees. */
   users: { userId: string; test?: boolean }[] = [];
   signedIn = true;
@@ -165,6 +172,9 @@ export class FakeServer {
     if (bad) throw bad;
     const gated = ["add", "update", "chefUpsert", "uploadImage"];
     if (gated.includes(action) && !this.terms) throw refusal(403, "terms_required");
+    if (this.held.has(params.id) && (CHANGES.includes(action) || (action === "imageRoom" && this.roomKnowsHeld))) {
+      throw refusal(409, this.rows.find((r) => r.id === params.id)!.owner === ME ? "recipe_locked" : "recipe_held");
+    }
     const one = () => {
       const r = this.rows.find((x) => x.id === params.id && x.owner === ME);
       if (!r) throw refusal(404, "not_found_or_not_owner");
@@ -218,8 +228,14 @@ export class FakeServer {
         this.setPhoto(r, null, null, params.imageWas);
         return { recipe: { ...this.api(r), imageOriginal: r.imageOriginal } };
       }
+      case "delete":
+      case "adminDeleteRecipe":
+        this.rows = this.rows.filter((r) => r.id !== params.id);
+        return { deleted: true };
+      case "setFavorite":
+        return { recipe: this.api(Object.assign(one(), { favorite: params.favorite })) };
       case "adminPurgeUserContent":
-        return { recipesDeleted: 0, imagesRemoved: 4, imagesKept: 2 };
+        return { recipesDeleted: 0, imagesRemoved: 4, imagesKept: 2, ...(this.held.size ? { recipesHeld: this.held.size } : {}) };
       case "markCooked":
         return { recipe: this.api(Object.assign(one(), { madeCount: one().madeCount as number + 1, lastMadeAt: "2026-12-02T00:00:00Z" })) };
       case "listBlocked":

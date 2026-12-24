@@ -111,6 +111,9 @@ export function serverErrorCode(err: unknown): string | null {
   return m ? m[1]! : null;
 }
 
+/** recipes-db keeps this recipe as it is, so asking again gets the same answer. */
+export const isKeptAsIs = (e: unknown): boolean => /^recipe_(?:locked|held)$/.test(serverErrorCode(e) ?? "");
+
 /** A plain line for a failed Report. */
 export function reportErrorLine(err: unknown): string {
   switch (serverErrorCode(err)) {

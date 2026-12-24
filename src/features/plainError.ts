@@ -16,6 +16,8 @@ const BY_CODE: Record<string, string> = {
   terms_required: "Accept the Recipes terms first, then try again.",
   not_your_upload: "This recipe's photo was changed on another screen. Open the recipe again, then try once more.",
   not_found: "That recipe is not available any more.",
+  recipe_locked: "This recipe can't be changed right now.",
+  recipe_held: "This recipe is kept for a report under a legal hold. It is already out of sight, and nothing here can change or delete it.",
   rate_limited: "That was too many tries in a short time. Try again in a minute.",
   too_many_reports: "You have sent a lot of reports in a short time. Try again later.",
   too_many_blocked: "Your block list is full. Unblock someone first.",

@@ -16,7 +16,7 @@
  */
 import type { CatalogRecipe, Difficulty, NutritionStrip, Recipe, SavedRecipe } from "../types";
 import { ensureTermsAccepted, registerTermsLookup } from "../features/terms";
-import { blockErrorLine, refusalFrom, reportErrorLine, serverErrorCode } from "../features/refusal";
+import { blockErrorLine, isKeptAsIs, refusalFrom, reportErrorLine, serverErrorCode } from "../features/refusal";
 import type { ReportCategory } from "../features/report";
 import { getWhoami } from "./whoami";
 
@@ -600,11 +600,16 @@ export async function setUsername(username: string): Promise<string> {
 
 // ── image upload ──────────────────────────────────────────────────────────
 
-/** Whether another photo would be taken: asked before an AI photo is paid for. */
-export async function imageRoom(): Promise<boolean> {
+/**
+ * Whether another photo would be taken: asked before an AI photo is paid for.
+ * Throws when the recipe it is for is one recipes-db keeps as it is: said by
+ * the server, or known here from a change it refused (an older one ignores `id`).
+ */
+export async function imageRoom(recipeId?: string): Promise<boolean> {
   if (!isBackendAvailable()) return true;
+  if (recipeId && keptAsIs.has(recipeId)) throw keptAsIs.get(recipeId);
   try {
-    return (await invokeRaw<{ room?: boolean }>("imageRoom")).room !== false;
+    return (await invokeRaw<{ room?: boolean }>("imageRoom", recipeId ? { id: recipeId } : {})).room !== false;
   } catch (e) {
     // A recipes-db from before this question; the upload still checks.
     if (/unknown_action/.test(e instanceof Error ? e.message : String(e))) return true;
@@ -654,13 +659,21 @@ export interface AppUser {
   banReason?: string | null;
 }
 
+/** Recipes the server refused to change, by id, with what it said, until a change goes through. */
+const keptAsIs = new Map<string, unknown>();
+const CHANGES = new Set(["update", "chefUpsert", "adminSetRecipeImage"]);
+
 /** The one call to the "recipesDb" remote action. */
 async function invokeRaw<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
   const actions = cjs().actions;
   if (!actions?.invoke) throw new Error("Recipes backend is unavailable (open this inside ConjureOS).");
+  const id = typeof params.id === "string" ? params.id : null;
   try {
-    return (await actions.invoke(APP_PATH, REMOTE_ACTION, { action, ...params })) as T;
+    const r = (await actions.invoke(APP_PATH, REMOTE_ACTION, { action, ...params })) as T;
+    if (id && CHANGES.has(action)) keptAsIs.delete(id);
+    return r;
   } catch (e) {
+    if (id && action !== "imageRoom" && isKeptAsIs(e)) keptAsIs.set(id, e);
     // ConjureOS says "Sign in" offline too, so plainError has to know whether somebody is.
     if (isSignedOutError(e instanceof Error ? e.message : String(e))) await getWhoami();
     // A 422 from the content filter becomes a RecipeRefusal that names its field.
@@ -778,14 +791,17 @@ export interface ModRecipe {
   createdAt: string;
 }
 
-/** What went when a person's content was deleted. A photo someone else's recipe also shows is kept. */
+/** What went when a person's content was deleted. A photo a kept recipe or someone else's also shows is kept. */
 export interface Purged {
   recipesDeleted: number;
+  /** Kept for a report under a legal hold. An older recipes-db does not say. */
+  recipesHeld: number;
   imagesRemoved: number;
   imagesKept: number;
 }
 const purged = (r: Partial<Purged>): Purged => ({
   recipesDeleted: r.recipesDeleted ?? 0,
+  recipesHeld: r.recipesHeld ?? 0,
   imagesRemoved: r.imagesRemoved ?? 0,
   imagesKept: r.imagesKept ?? 0,
 });

@@ -695,6 +695,133 @@ await flow("an admin paging through people", async () => {
   await page.context().close();
 });
 
+await flow("a recipe that is kept as it is", async () => {
+  const LOCKED = "This recipe can't be changed right now.";
+  const sentence = (page: any) => page.getByText(LOCKED, { exact: true });
+  const openRice = async (server: FakeServer) => {
+    const page = await open(browser, server);
+    await openMine(page, "Plain Rice");
+    return page;
+  };
+
+  // Its author, on the open recipe.
+  let server = new FakeServer();
+  let row = server.row({ title: "Plain Rice" });
+  server.held.add(row.id);
+  let page = await openRice(server);
+  await button(page, "More actions").click();
+  await button(page, "Delete").click();
+  await page.locator(".confirm-row .btn.danger").click();
+  await sentence(page).waitFor();
+  ok(server.rows.length === 1 && (await page.getByRole("heading", { name: "Plain Rice" }).count()) === 1, "SB2 a refused delete says so and the recipe stays open");
+  ok((await button(page, "Try again").count()) === 0 && count(server, "delete") === 1, "SB2 and offers no way to ask the same again", count(server, "delete"));
+  await button(page, "Dismiss").click();
+  await button(page, "Cancel").click();
+  await button(page, "Add to favorites").click();
+  await button(page, "Remove from favorites").waitFor();
+  ok(row.favorite === true, "SB2 it can still be a favourite");
+  await page.context().close();
+
+  // A photo is not paid for, whether recipes-db says so when asked or only once a change was refused.
+  for (const knows of [true, false]) {
+    server = new FakeServer();
+    server.roomKnowsHeld = knows;
+    row = server.row({ title: "Plain Rice" });
+    server.held.add(row.id);
+    page = await openRice(server);
+    if (!knows) {
+      await button(page, "More actions").click();
+      await choose(page, () => button(page, "Upload photo").click(), png([10, 120, 60, 255]));
+      await sentence(page).waitFor();
+    }
+    await button(page, "More actions").click();
+    await button(page, /^Generate AI photo/).click();
+    await sentence(page).waitFor();
+    await page.waitForTimeout(300);
+    ok(paidFor(server) === 0 && (await addPhoto(page).count()) === 0, `SB2 no photo is paid for (${knows ? "asked" : "remembered"})`, server.aiCalls);
+    server.held.clear();
+    server.roomKnowsHeld = true;
+    if (!knows) {
+      await button(page, "More actions").click();
+      await choose(page, () => button(page, "Upload photo").click(), png([10, 120, 60, 255]));
+      await page.locator(".recipe-cover img").waitFor();
+    }
+    await button(page, "More actions").click();
+    await button(page, /^(Generate|New) AI photo/).click();
+    await page.waitForFunction(() => document.querySelector<HTMLImageElement>(".recipe-cover img")?.src.includes("/ai-"));
+    ok(paidFor(server) === 1 && /\/ai-/.test(row.imageUrl!), "SB2 and it is made once the recipe can be changed again", row.imageUrl);
+    await page.context().close();
+  }
+
+  // Kept while its photo was being made: the photo waits, and is put on without paying again.
+  server = new FakeServer();
+  server.roomKnowsHeld = false;
+  row = server.row({ title: "Plain Rice" });
+  page = await openRice(server);
+  const release = holdAi(server);
+  await button(page, "More actions").click();
+  await button(page, /^Generate AI photo/).click();
+  await page.getByText("Generating a photo").waitFor();
+  server.held.add(row.id);
+  release();
+  await addPhoto(page).click();
+  await sentence(page).waitFor();
+  await page.waitForTimeout(500);
+  ok(count(server, "update") === 2 && count(server, "uploadImage") === 1, "SB2 one press asks once, and nothing asks by itself", server.log.map((c) => c.action));
+  await button(page, "More actions").click();
+  await button(page, /^Generate AI photo/).click();
+  await sentence(page).waitFor();
+  ok(paidFor(server) === 1 && (await addPhoto(page).count()) === 1, "SB2 a second one is not paid for, and the first still waits", server.aiCalls);
+  server.held.clear();
+  await addPhoto(page).click();
+  await page.locator(".recipe-cover img").waitFor();
+  ok(paidFor(server) === 1, "SB2 and goes on once it can");
+  await page.context().close();
+
+  // In the editor, nothing typed is lost.
+  server = new FakeServer();
+  page = await open(browser, server);
+  await writeAndSave(server, page);
+  row = server.rows[0]!;
+  server.held.add(row.id);
+  await changeTitle(page, "Better Cookies");
+  await button(page, "Save changes").click();
+  await sentence(page).waitFor();
+  ok((await page.locator(".recipe-card h3").innerText()).includes("Better Cookies") && row.title === "Oat Cookies", "SB2 a refused save keeps what was typed");
+  ok((await button(page, "Try again").count()) === 0 && (await button(page, "Save changes").isEnabled()), "SB2 and Save is there for later");
+  await button(page, /^Generate with AI/).click();
+  await page.waitForTimeout(300);
+  ok(paidFor(server) === 0, "SB2 nor is a photo paid for in the editor", server.aiCalls);
+  server.held.clear();
+  await button(page, "Save changes").click();
+  await page.getByText("Saved to your Recipes").waitFor();
+  ok(row.title === "Better Cookies", "SB2 which saves once it can");
+  await page.context().close();
+
+  // An admin on somebody else's reads why.
+  server = new FakeServer();
+  server.role = "admin";
+  server.users = [{ userId: "u1" }];
+  row = server.row({ title: "Their Pie", owner: "u1" });
+  server.held.add(row.id);
+  page = await open(browser, server);
+  await page.getByRole("button", { name: "Admin" }).click();
+  await button(page, "Manage u1@test").click();
+  await button(page, /^Delete recipes/).click();
+  await page.getByText("Delete all their images").click();
+  await button(page, "Delete").click();
+  await page.getByText("1 recipe(s) were kept, because they are under a legal hold for a report.").waitFor();
+  await page.locator(".admin-screen").getByRole("tab", { name: "Recipes" }).click();
+  await button(page, /^AI photo/).click();
+  await page.getByText("This recipe is kept for a report under a legal hold.").waitFor();
+  ok(paidFor(server) === 0, "SB2 an admin pays for no photo either", server.aiCalls);
+  await button(page, "Delete").click();
+  await button(page, "Delete recipe").click();
+  await page.locator(".action-error").getByText("This recipe is kept for a report under a legal hold.").waitFor();
+  ok(server.rows.length === 1 && (await page.getByText("Their Pie").count()) === 1, "SB2 and it stays in the list");
+  await page.context().close();
+});
+
 await flow("the Studio's list", async () => {
   for (const role of ["chef", "admin"]) {
     const server = new FakeServer();

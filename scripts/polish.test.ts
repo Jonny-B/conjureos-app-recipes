@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { inCategory, withoutSavedTwins } from "../src/features/feedMerge";
 import { plainError } from "../src/features/plainError";
 import { costLabel } from "../src/hooks/usePhotoActions";
+import { purgedText } from "../src/screens/AdminScreen";
 import { RecipeDetail } from "../src/screens/RecipeDetail";
 
 let failures = 0;
@@ -43,6 +44,16 @@ ok(!/HTTP|\{|error"/.test(plainError(kernel)), "kernel text is not shown");
 ok(/photo limit/.test(plainError(kernel)), "quota code has its own line");
 ok(/removed/.test(plainError(new Error('Remote action failed (HTTP 403): {"error":"banned"}'))), "banned has its own line");
 ok(!/HTTP/.test(plainError(new Error("Remote action failed (HTTP 500): boom"))), "unknown status is generic");
+// Bug hunt D11 SB2: what a wipe kept, and why.
+const wiped = { recipesDeleted: 3, recipesHeld: 0, imagesRemoved: 2, imagesKept: 0 };
+ok(purgedText(wiped) === "Deleted 3 recipe(s) and 2 image file(s).", "nothing kept, nothing said");
+ok(/ 1 image file\(s\) were kept, because other people's recipes show them\.$/.test(purgedText({ ...wiped, imagesKept: 1 })), "a photo other people show");
+ok(
+  /2 recipe\(s\) were kept, because they are under a legal hold for a report\. .*1 image file\(s\) were kept, because those recipes or other people's show them\.$/.test(
+    purgedText({ ...wiped, recipesHeld: 2, imagesKept: 1 }),
+  ),
+  "recipes kept for a report, with their photos",
+);
 // Bug hunt D8 R17: a sentence the kernel puts a code in front of, and its timeouts.
 ok(
   plainError(new Error("ai_consent_denied: Recipes may not send photos to an AI. Change this in Settings, App permissions.")) ===
