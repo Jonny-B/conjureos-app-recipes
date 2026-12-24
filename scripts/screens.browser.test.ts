@@ -491,7 +491,8 @@ await flow("use my original on a screen left behind", async () => {
   await button(page, "Use my original photo").click();
   await page.getByText("changed on another screen").waitFor();
   ok(row.imageUrl === phone && server.images.has(phone), "M2 the newer photo stays", row);
-  ok((await page.locator(".recipe-cover img").getAttribute("src")) === phone, "M2 and is what the recipe shows");
+  await page.waitForFunction((u: string) => document.querySelector<HTMLImageElement>(".recipe-cover img")?.src === u, phone);
+  ok(true, "M2 and is what the recipe shows");
 
   const newest = server.photo("newest.jpg");
   server.setPhoto(row, newest);
@@ -499,6 +500,23 @@ await flow("use my original on a screen left behind", async () => {
   await button(page, "Remove photo").click();
   await page.waitForFunction((u: string) => document.querySelector<HTMLImageElement>(".recipe-cover img")?.src === u, newest);
   ok(row.imageUrl === newest && server.images.has(newest), "M2 nor is a photo taken off that this screen never showed", row);
+  await page.context().close();
+});
+
+await flow("a photo that did not load, then another one", async () => {
+  const server = new FakeServer();
+  const old = server.photo("old.jpg");
+  const row = server.row({ title: "Plain Rice", imageUrl: old, imageOriginal: null });
+  // Gone from storage while the recipe still names it, as when a phone has just replaced it.
+  server.images.delete(old);
+  const page = await open(browser, server);
+  await page.locator(".browse-list").getByText("Plain Rice").click();
+  await page.locator(".recipe-cover .plate:not(.plate--photo)").waitFor();
+  server.setPhoto(row, server.photo("next.jpg"));
+  await button(page, "More actions").click();
+  await button(page, "Remove photo").click();
+  await page.waitForFunction((u: string) => document.querySelector<HTMLImageElement>(".recipe-cover img")?.src === u, row.imageUrl!);
+  ok(row.imageUrl!.endsWith("next.jpg"), "a photo that loads is shown after one that did not");
   await page.context().close();
 });
 

@@ -39,14 +39,15 @@ export function RecipePlate({
    */
   variant: "tile" | "poster" | "cover";
 }) {
-  const [broken, setBroken] = useState(false);
+  // The address, not a flag: a photo replaced on another device is gone, and the one that replaced it is not.
+  const [broken, setBroken] = useState<string | null>(null);
   const look = lookFor(category);
-  const photo = RECIPE_PHOTOS_ENABLED && recipe.imageUrl && !broken ? recipe.imageUrl : null;
+  const photo = RECIPE_PHOTOS_ENABLED && recipe.imageUrl && recipe.imageUrl !== broken ? recipe.imageUrl : null;
 
   if (photo) {
     return (
       <div className={`plate plate--${variant} plate--photo`}>
-        <img src={photo} alt="" loading="lazy" onError={() => setBroken(true)} />
+        <img src={photo} alt="" loading="lazy" onError={() => setBroken(photo)} />
         {variant !== "tile" && recipe.imageCredit && !recipe.imageAi && (
           <span className="plate-credit">Photo: {recipe.imageCredit}</span>
         )}

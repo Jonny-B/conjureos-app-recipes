@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useLayoutEffect } from "react";
 import type { Recipe } from "../types";
 import { UnsavedPhoto, costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
 import { isAiPhotoUrl } from "../features/aiPhoto";
@@ -51,7 +51,8 @@ export function ImagePicker({
     apply: (url, ai) => onChange(url ?? undefined, ai ? (original ?? (isAiPhotoUrl(value) ? undefined : value)) : undefined),
   });
   const working = photo.busy !== null;
-  useEffect(() => onBusy(working), [working]);
+  // Before the paint: Save is off in the same frame the photo says it is being made.
+  useLayoutEffect(() => onBusy(working), [working]);
   const busy = working || disabled;
   const canEnhance = !!aiSource && photo.canEnhance;
   const canGenerate = !!aiSource && photo.canGenerate;
