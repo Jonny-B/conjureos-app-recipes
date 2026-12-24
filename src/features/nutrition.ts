@@ -30,6 +30,7 @@
 
 import { vfs } from "../bridge/vfs";
 import type { NutritionStrip, Recipe } from "../types";
+import { secondAmount, withPlainNumber } from "./scaling";
 
 /** Dev-project usda-proxy — the runtime default until the host advertises one. */
 const DEV_PROXY_URL = "https://mqpvjlsywrptefgwuztn.supabase.co/functions/v1/usda-proxy";
@@ -241,7 +242,7 @@ const SIZED_PAREN = new RegExp(
     ")?\\s*(.+)$",
 );
 const SIZED_HYPHEN = new RegExp(
-  "^(\\d+(?:\\.\\d+)?)?\\s*(\\d+(?:\\.\\d+)?)-([a-z.]+)\\s+(?:" + CONTAINER_NOUNS + ")\\s+(.+)$",
+  "^(?:(\\d+(?:\\.\\d+)?)\\s+)?(\\d+(?:\\.\\d+)?)-([a-z.]+)\\s+(?:" + CONTAINER_NOUNS + ")\\s+(.+)$",
 );
 
 // ...and bare, "1 14 oz can tomatoes": a count, then the size.
@@ -249,8 +250,13 @@ const SIZED_BARE = new RegExp(
   "^(\\d+)\\s+(\\d+(?:\\.\\d+)?)\\s*([a-z.]+)\\s+(?:" + CONTAINER_NOUNS + ")\\s+(.+)$",
 );
 
+// ...and after the container, "1 can (15.5 ounces) beans".
+const SIZED_AFTER = new RegExp(
+  "^(\\d+(?:\\.\\d+)?)?\\s*(?:" + CONTAINER_NOUNS + ")\\s*\\(\\s*(\\d+(?:\\.\\d+)?)[\\s-]*([a-z.]+)\\s*\\)\\s*(.+)$",
+);
+
 function normalizeSizedContainer(text: string): string {
-  const m = text.match(SIZED_PAREN) ?? text.match(SIZED_HYPHEN) ?? text.match(SIZED_BARE);
+  const m = text.match(SIZED_PAREN) ?? text.match(SIZED_AFTER) ?? text.match(SIZED_HYPHEN) ?? text.match(SIZED_BARE);
   if (!m) return text;
   const count = m[1] ? Number(m[1]) : 1;
   const amount = Number(m[2]);
@@ -307,31 +313,6 @@ interface ParsedIngredient {
   raw: string;
 }
 
-/**
- * Quantity-token parser — ASCII-only. Earlier versions accepted Unicode
- * fraction characters (1/4, 1/2, 3/4, plus the U+2150..215E block) but
- * the literals corrupted in some ZIP-import pipelines (PowerShell
- * Compress-Archive's default code page, certain editors saving as UTF-16),
- * producing "Invalid regular expression: Range out of order in character
- * class" at iframe parse time. Removed wholesale rather than escaped:
- * the AI generates "1/2 cup" not "1/2 cup", so dropping these is zero
- * loss in practice and the source is now bulletproof against any
- * encoding mishap.
- */
-function parseQuantityToken(token: string): number | null {
-  // Plain number.
-  if (/^\d+$/.test(token)) return Number(token);
-  if (/^\d+\.\d+$/.test(token)) return Number(token);
-  // ASCII fraction like "1/2" or "3/4".
-  const m = token.match(/^(\d+)\/(\d+)$/);
-  if (m) {
-    const num = Number(m[1]);
-    const den = Number(m[2]);
-    if (den !== 0) return num / den;
-  }
-  return null;
-}
-
 export function parseIngredient(line: string): ParsedIngredient | null {
   const lower = line.trim().toLowerCase();
   if (!lower) return null;
@@ -340,34 +321,21 @@ export function parseIngredient(line: string): ParsedIngredient | null {
   // Strip leading list marker / parenthetical asides at the end. ASCII
   // markers only (- and *); Unicode bullet stripped from the class for
   // the same encoding-safety reason as the fraction parser above.
+  // The amount is read the way the servings stepper reads it, so "400g",
+  // "1,5 kg" and "2 or 3" are amounts here too, not a 30 g handful.
   const trimmed = normalizeSizedContainer(
-    lower.replace(/^[-*]\s*/, "").replace(/\s*\([^)]*\)\s*$/, "").trim(),
-  );
+    withPlainNumber(lower.replace(/^[-*]\s*/, "").replace(/\s*\([^)]*\)\s*$/, "")),
+  ).replace(/^([\d.]+)-(?=([a-z]+)\b)/, (all, n, unit) => (UNIT_TO_GRAMS[unit] === undefined ? all : `${n} `));
   const tokens = trimmed.split(/\s+/);
   if (tokens.length === 0) return null;
 
-  // Pull the leading quantity: one number, plus a fraction after a whole
-  // number ("1 1/2 cups"). Only that: summing every leading number read
-  // "1 14 oz can" as 15 oz.
-  let i = 0;
-  let quantity: number | null = null;
-  const first = tokens[0] ? parseQuantityToken(tokens[0]) : null;
-  if (first !== null) {
-    quantity = first;
-    i = 1;
-    const second = tokens[1];
-    if (/^\d+$/.test(tokens[0]!) && second && /^\d+\/\d+$/.test(second)) {
-      const frac = parseQuantityToken(second);
-      if (frac !== null && frac < 1) {
-        quantity += frac;
-        i = 2;
-      }
-    }
-  }
+  // One number, whatever it was written as. Only the first: "1 14 oz can" is
+  // not 15 oz.
+  const quantity = /^\d+(?:\.\d+)?$/.test(tokens[0]!) ? Number(tokens[0]) : null;
 
   // Find the unit (next token, possibly two for "fl oz")
   let grams = 0;
-  let nameTokens = tokens.slice(i);
+  let nameTokens = tokens.slice(quantity === null ? 0 : 1);
 
   if (quantity !== null && nameTokens.length > 0) {
     const t0 = nameTokens[0]!.replace(/\.$/, "");
@@ -409,6 +377,13 @@ export function parseIngredient(line: string): ParsedIngredient | null {
         // wildly skewed by a missing line; flag downstream that match was uncertain.
         grams = quantity * 50;
       }
+    }
+    // "1 lb. 4 oz. mushrooms" and "1 cup plus 2 tbsp flour" are one amount in two parts.
+    const second = nameTokens.length < tokens.length - 1 ? secondAmount(t0, nameTokens.join(" ")) : null;
+    const per = second && UNIT_TO_GRAMS[second.unit!.toLowerCase().replace(/s$/, "")];
+    if (per) {
+      grams += second!.count! * per;
+      nameTokens = second!.rest.split(/\s+/);
     }
   } else if (quantity === null) {
     // No leading quantity. Treat as a small handful (~30g) so trace items don't dominate.

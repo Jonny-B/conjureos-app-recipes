@@ -169,6 +169,37 @@ function parseAmount(text: string): number | null {
   return parts.some((n) => n === null) ? null : parts.reduce<number>((sum, n) => sum + n!, 0);
 }
 
+/**
+ * The line with the amount it starts with as one plain number, for sums rather
+ * than for show: "1 1/2 cups" is "1.5 cups", "2-3 carrots" (or "2 or 3") is
+ * "2.5 carrots", "1,5 kg" is "1.5 kg". A line with no amount comes back as it was.
+ */
+export function withPlainNumber(raw: string): string {
+  const line = plainAmount(raw.trim()).trim();
+  const range = line.match(RANGE);
+  const lo = range && parseAmount(range[1]!);
+  const hi = range && parseAmount(range[2]!);
+  const whole = range && lo && hi && hi > lo
+    ? { count: (lo + hi) / 2, rest: range[3]! }
+    : (() => {
+        const m = line.match(new RegExp(`^(\\d+\\s+and\\s+\\d+\\/\\d+|${AMOUNT})(?![\\d/]|\\.(?:\\s|$))`));
+        const count = m && parseAmount(m[0].replace(/\s+and\s+/, " "));
+        return m && count ? { count, rest: line.slice(m[0].length) } : null;
+      })();
+  if (!whole) return line;
+  // "3-pound" is 3 pounds; "15-ounce" of a can keeps its hyphen, which says it is a size.
+  const rest = /^[\s-]/.test(whole.rest) || !whole.rest ? whole.rest : ` ${whole.rest}`;
+  return `${Math.round(whole.count * 1000) / 1000}${rest}`;
+}
+
+/** What follows a first amount in `unit` when it is the rest of the same amount: "4 oz. beef" after "1 lb.", "plus 2 tbsp flour" after "1 cup". */
+export function secondAmount(unit: string, rest: string): DisplayQuantity | null {
+  const joined = rest.replace(/^(?:\+|plus|and)\s+(?=\d)/, "");
+  const second = parseDisplayQuantity(joined);
+  if (second.count === null || !second.unit) return null;
+  return joined !== rest || SUBUNITS[unitKey(unit)]?.[unitKey(second.unit)] ? second : null;
+}
+
 // ── Scaled-line formatting ────────────────────────────────────────────
 
 /**
