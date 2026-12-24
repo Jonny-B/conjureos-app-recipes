@@ -93,6 +93,18 @@ await flow("a see-through picture", async () => {
   await page.context().close();
 });
 
+await flow("a recipe another app adds while Recipes is open", async () => {
+  const server = new FakeServer();
+  const page = await open(browser, server);
+  await page.getByRole("tab", { name: /^My recipes/ }).click();
+  await page.getByText(/haven't saved any recipes/).waitFor();
+  const added = await page.evaluate(`window.__handlers.addRecipe({ title: "Granola", difficulty: "easy", cookTime: 30, servings: 4, ingredients: ["3 cups oats"], instructions: ["Bake."] }).then((r) => r.slug, (e) => e.message)`);
+  ok(server.rows.length === 1, "it is saved", added);
+  await page.locator(".browse-list").getByText("Granola").waitFor({ timeout: 3000 }).catch(() => {});
+  ok(await page.locator(".browse-list").getByText("Granola").isVisible().catch(() => false), "N6 and My recipes shows it without being opened again");
+  await page.context().close();
+});
+
 /** A server with a small catalog: soups, and enough dinners to scroll past. */
 function withCatalog(): FakeServer {
   const server = new FakeServer();

@@ -4,6 +4,7 @@ import type { CatalogRecipe, FeedRecipe, Recipe, RecipeSource, SavedRecipe } fro
 import { getCatalog, categories, toRecipe, loadRecipeBody, withRecipeBody, patchCatalogRecipe, isCatalogLoaded, isCatalogLoading } from "../features/catalog";
 import {
   listSavedRecipesResult,
+  onLibraryChanged,
   saveRecipe,
   markMade,
   deleteRecipe,
@@ -146,6 +147,7 @@ export function RecipesBrowseScreen({ source, onSourceChange, onCook: startCook,
   }, [cooking, refresh]);
   useEffect(() => {
     void refresh();
+    return onLibraryChanged(() => void refresh());
   }, [refresh]);
   // Chef Payson's newest promoted recipe (best-effort; absent if none/offline).
   const loadChefPick = useCallback(() => {

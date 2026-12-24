@@ -66,6 +66,14 @@ export async function listSavedRecipesResult(): Promise<SavedListing> {
   }
 }
 
+const watching = new Set<() => void>();
+/** Told when the library was changed by something other than the screen showing it. */
+export function onLibraryChanged(listener: () => void): () => void {
+  watching.add(listener);
+  return () => void watching.delete(listener);
+}
+export const libraryChanged = (): void => watching.forEach((listener) => listener());
+
 /**
  * Lenient variant for surfaces that BLEND saved recipes into a wider feed
  * (Home, Plan-my-week). There an empty result asserts nothing to the user, so

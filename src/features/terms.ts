@@ -116,14 +116,30 @@ const REQUEST_WAIT_MS = 20_000;
  * is paid for. Recipes may be running where nobody can see it, so there it
  * says what to do at once. The sheet is left open for when Recipes is opened.
  */
-export async function termsForRequest(): Promise<void> {
+export async function termsForRequest(actionName: string): Promise<void> {
   if (!opener || (await accepted())) return;
   const answer = ask();
   const said = (await onScreen())
-    ? await Promise.race([answer, new Promise<null>((r) => setTimeout(() => r(null), REQUEST_WAIT_MS))])
+    ? await Promise.race([answer, callerGone(actionName), new Promise<null>((r) => setTimeout(() => r(null), REQUEST_WAIT_MS))])
     : null;
   if (said === false) throw new TermsDeclinedError();
   if (!said) throw new Error("Open Recipes, choose Recipe terms under the cog and accept, then ask again.");
+}
+
+/**
+ * Answers null once ConjureOS says the app that asked has stopped waiting. It has
+ * been told "timed out" by then, so a yes to the terms after that must not save
+ * the recipe: it asks again, and the person had it twice (live test D8, N7).
+ */
+function callerGone(actionName: string): Promise<null> {
+  return new Promise((resolve) => {
+    window.addEventListener("message", function heard(e: MessageEvent) {
+      const m = e.data as { type?: unknown; actionName?: unknown } | null;
+      if (e.source !== window.parent || m?.type !== "actions.dispatch.expired" || m.actionName !== actionName) return;
+      window.removeEventListener("message", heard);
+      resolve(null);
+    });
+  });
 }
 
 /**

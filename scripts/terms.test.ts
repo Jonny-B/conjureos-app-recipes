@@ -16,6 +16,12 @@ const ok = (cond: boolean, what: string, got: unknown = ""): void => {
 
 const g = globalThis as unknown as Record<string, unknown>;
 g.window = g;
+g.parent = g;
+const hearing = new Set<(e: unknown) => void>();
+g.addEventListener = (_type: string, f: (e: unknown) => void) => void hearing.add(f);
+g.removeEventListener = (_type: string, f: (e: unknown) => void) => void hearing.delete(f);
+/** ConjureOS posting to this app's window. */
+const tell = (data: unknown): void => hearing.forEach((f) => f({ source: g, data }));
 let serverTerms: string | null = null;
 let roleDown = false;
 let aiCalls = 0;
@@ -46,7 +52,7 @@ g.__conjureos = {
 /** The sheet: what the person presses, or null when nobody can see it. */
 let press: boolean | null = true;
 let asked = 0;
-registerTermsOpener(async () => {
+const sheet = async (): Promise<boolean> => {
   asked++;
   if (press === null) return new Promise<boolean>(() => {});
   if (press) {
@@ -54,7 +60,8 @@ registerTermsOpener(async () => {
     setAcceptedTermsVersion(TERMS_VERSION);
   }
   return press;
-});
+};
+registerTermsOpener(sheet);
 
 /** Whether the window this app runs in can be seen. */
 function seen(visible: boolean): void {
@@ -99,7 +106,27 @@ async function main(): Promise<void> {
   press = false;
   ok(/need to accept/.test(await quick(handlers.importRecipeFromImage!(photo))) && aiCalls === 0, "a no stops it before the photo is read");
 
+  // Live test D8 N7: ConjureOS stopped waiting, so the app that asked was told no; a yes after that saved the recipe anyway.
+  forget();
+  writes.length = 0;
+  let yes: (v: boolean) => void = () => {};
+  registerTermsOpener(() => new Promise<boolean>((r) => (yes = r)));
+  const waiting = said(handlers.addRecipe!(recipe));
+  await new Promise((r) => setTimeout(r, 30));
+  tell({ type: "actions.dispatch.expired", actionName: "importRecipeFromImage" });
+  ok((await Promise.race([waiting, new Promise((r) => setTimeout(() => r("waiting"), 30))])) === "waiting", "N7 another request running out does not end this one");
+  tell({ type: "actions.dispatch.expired", actionName: "addRecipe" });
+  ok(/ask again/.test(await waiting), "N7 a request whose caller stopped waiting ends", await waiting);
+  serverTerms = TERMS_VERSION;
+  setAcceptedTermsVersion(TERMS_VERSION);
+  yes(true);
+  await new Promise((r) => setTimeout(r, 30));
+  ok(writes.length === 0, "N7 and saves nothing when the terms are accepted later", writes);
+  registerTermsOpener(sheet);
+
   // R10: asked by Chat while running out of sight.
+  forget();
+  press = false;
   press = null;
   seen(false);
   writes.length = 0;

@@ -94,6 +94,7 @@ import type {
 } from "../types";
 import type { ChatImage } from "./ai";
 import {
+  libraryChanged,
   listSavedRecipesResult,
   markMade,
   saveRecipe,
@@ -359,9 +360,9 @@ async function getRecipe(rawParams?: unknown): Promise<{ recipe: Record<string, 
 }
 
 /** Adding to the library needs the Recipes terms. The caller gets a sentence it can pass on. */
-async function termsFirst(): Promise<void> {
+async function termsFirst(actionName: string): Promise<void> {
   try {
-    await termsForRequest();
+    await termsForRequest(actionName);
   } catch (e) {
     throw new Error(plainError(e));
   }
@@ -401,7 +402,7 @@ async function addRecipe(rawParams?: unknown): Promise<{ slug: string; path: str
     nutrition,
     ...(summary ? { summary } : {}),
   };
-  await termsFirst();
+  await termsFirst("addRecipe");
   const saved = await saveRecipe(recipe);
   return { slug: saved.slug, path: saved.path };
 }
@@ -472,7 +473,7 @@ async function importRecipeFromImage(
   const p = asObject(rawParams);
   const images = asChatImages(p.images);
   // Before the photo is read, which costs credits.
-  await termsFirst();
+  await termsFirst("importRecipeFromImage");
   const recipe = await extractRecipeFromImages(images);
   const saved = await saveRecipe(recipe);
   return { slug: saved.slug, title: saved.title, path: saved.path };
@@ -843,19 +844,26 @@ export async function registerActions(): Promise<void> {
     // host is too old to expose the bridge. Either way: silently no-op.
     return;
   }
+  // Recipes may be open while another app or Chat does these, and My recipes
+  // went on showing the library from before (live test D8, N6).
+  const shown = <T>(handler: (params?: unknown) => Promise<T>) => async (params?: unknown): Promise<T> => {
+    const done = await handler(params);
+    libraryChanged();
+    return done;
+  };
   await bridge.register({
     listRecipes,
     getRecipe,
-    addRecipe,
-    importRecipeFromImage,
-    markCooked,
+    addRecipe: shown(addRecipe),
+    importRecipeFromImage: shown(importRecipeFromImage),
+    markCooked: shown(markCooked),
     searchRecipes,
     listCategories,
-    setFavorite,
+    setFavorite: shown(setFavorite),
     setBlocked,
     getBlocked,
     scaleSavedRecipe,
-    unmarkCooked,
+    unmarkCooked: shown(unmarkCooked),
     getCatalogRecipe,
     getSharedRecipe,
     listChefPicks,
