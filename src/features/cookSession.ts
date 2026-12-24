@@ -61,16 +61,17 @@ export interface CookSession {
 /**
  * A stable identity for "the same cook".
  *
- * Saved recipes have a path (`db:<id>`), catalog rows have an id, and a recipe
+ * Saved recipes have a path (`db:<id>`), catalog rows have an id (which wins:
+ * saving a copy halfway through is not a different cook), and a recipe
  * the user just described to the AI has neither — for that last case the title
  * is all there is. Two different ad-hoc recipes sharing a title would resume
  * into each other, which is why the stored session carries the recipe itself
  * and the resume card names it: you can see what you're resuming.
  */
 export function cookKeyFor(recipe: Recipe, savedPath?: string | null): string {
-  if (savedPath) return `p:${savedPath}`;
   const id = (recipe as Recipe & { id?: string }).id;
   if (id) return `c:${id}`;
+  if (savedPath) return `p:${savedPath}`;
   return `t:${recipe.title.trim().toLowerCase()}`;
 }
 

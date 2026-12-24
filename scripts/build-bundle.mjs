@@ -53,7 +53,17 @@ const files = {};
 walk(ROOT, ROOT, files);
 console.log(`[build] ${Object.keys(files).length} source files`);
 const result = await bundle(files, { projectName: "Recipes" });
-for (const w of result.warnings ?? []) console.warn(`[build] warning: ${w.text}`);
+const said = result.warnings ?? [];
+for (const w of said) {
+  if (w.level === "error") console.error(`[build] error: ${w.text}`);
+  else console.warn(`[build] warning: ${w.text}`);
+}
+// An error here means the page is broken (a script left out), and the publish
+// stops on it (ConjureOS scripts/bundle-app.ts).
+if (said.some((w) => w.level === "error")) {
+  console.error("[build] FAILED: the bundler reported an error (see above).");
+  process.exit(1);
+}
 mkdirSync(dirname(OUT), { recursive: true });
 writeFileSync(OUT, result.html);
 console.log(`[build] wrote ${OUT} (${(result.html.length / 1024 / 1024).toFixed(2)} MB)`);

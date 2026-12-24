@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getMyRole, type AppRole } from "../bridge/recipesApi";
 import { setAcceptedTermsVersion } from "../features/terms";
 
@@ -17,8 +17,10 @@ export interface RoleState {
  * 'chef' → Studio, 'admin' → Admin console. Defaults to 'user' until resolved.
  * Also hands the accepted terms version to features/terms.ts.
  */
-export function useRole(): RoleState {
+export function useRole(): RoleState & { retry: () => void } {
   const [state, setState] = useState<RoleState>({ role: "user", email: null, loading: true, err: null, banned: false });
+  const [tries, setTries] = useState(0);
+  const retry = useCallback(() => setTries((n) => n + 1), []);
   useEffect(() => {
     let live = true;
     getMyRole()
@@ -35,6 +37,6 @@ export function useRole(): RoleState {
     return () => {
       live = false;
     };
-  }, []);
-  return state;
+  }, [tries]);
+  return { ...state, retry };
 }

@@ -113,11 +113,11 @@ The server is the authority on all of it: `recipes-db` derives the caller's role
 - **Admin → Users** searches the people who have opened Recipes (paged), sets roles, and bans or unbans. **Admin → Recipes** lists every user-added recipe, private ones included, with delete, remove photo and generate an AI photo. Admins cannot be banned (demote first).
 - **A ban is Recipes-only.** The ConjureOS account and every other app are untouched. While banned, `recipes-db` refuses everything but `myRole` and the app shows a notice instead of itself.
 - **Terms** (`src/features/terms.ts`, `TERMS_VERSION`): you keep ownership of what you add and grant ConjureOS LLC a broad licence that ends when you delete the content or your account. The app asks before the first save, upload or AI photo; `recipes-db` refuses `add`, `update`, `chefUpsert` and `uploadImage` until some version is accepted, and the app asks again when `TERMS_VERSION` moves. The text is readable any time from the cog.
-- **Recipe photos** all go through one hook, `hooks/usePhotoActions.tsx`, in the editor, on the open recipe and in Admin → Recipes: upload as is, **upload & enhance with AI** / **enhance this photo** (`ai.image.edit`, ConjureOS 0.141+), or **generate with AI** (`ai.image.generate`). Both AI paths are desktop only today, billed to whoever asks at the `high` option (the editor's picker quotes the price first, enhance as "up to N credits"), and stamped "AI-enhanced" / "AI-generated" into the pixels before upload. The terms are checked before any credits are spent. The original of an enhanced photo stays one tap away ("Use my original").
+- **Recipe photos** all go through one hook, `hooks/usePhotoActions.tsx`, in the editor, on the open recipe and in Admin → Recipes: upload as is, **upload & enhance with AI** / **enhance this photo** (`ai.image.edit`, ConjureOS 0.141+), or **generate with AI** (`ai.image.generate`). Both AI paths are desktop only today, billed to whoever asks at the `high` option (the editor's picker quotes the price first, enhance as "up to N credits"), and stamped "AI-enhanced" / "AI-generated" into the pixels before upload. The terms and the room left for photos are checked before any credits are spent, and an AI photo that was paid for but is not on the recipe, because saving it failed or the screen was left, is offered on that recipe at no cost until the app is reloaded (`features/photoWork.ts`). `recipes-db` keeps the original of an AI version (`imageOriginal`, sent only to its owner), so "Use my original" works any day and on any device; a new upload or Remove photo gives it up.
 
 ## Nutrition data (USDA FoodData Central)
 
-Each generated recipe gets a per-serving macros strip (`~520 cal · 32g P · 18g F · 48g C · est.`) from the [USDA FoodData Central API](https://fdc.nal.usda.gov/api-guide.html). Ingredient quantities are parsed locally, looked up against FDC's `Foundation` + `SR Legacy` datasets, and aggregated. Cached to the app's VFS folder so repeat ingredients (eggs, olive oil, garlic) only hit the network once per user, ever.
+Each generated recipe gets a per-serving macros strip (`~520 cal · 32g P · 18g F · 48g C · est.`) from the [USDA FoodData Central API](https://fdc.nal.usda.gov/api-guide.html). Ingredient quantities are parsed locally, looked up against FDC's `Foundation` + `SR Legacy` datasets, and aggregated. USDA's first hit is seldom the food ("milk" gives milk crackers), so 25 are asked for and `src/features/usdaPick.ts` picks the plain one, or counts the line as not matched; `scripts/usda-pick.test.ts` holds it to answers USDA really gave. Cached to the app's VFS folder so repeat ingredients (eggs, olive oil, garlic) only hit the network once per user, ever.
 
 **The USDA key is never in the client bundle.** Lookups route through a server-side `usda-proxy` Supabase Edge Function that holds `USDA_API_KEY` as a server secret and relays the request. The app resolves the proxy URL **at runtime** — `globalThis.__conjureos?.env?.usdaProxyUrl`, injected by ConjureOS — so there's no build-time key and no `VITE_*` env to set. Outside ConjureOS (e.g. `conj-pack dev`) the resolver falls back to a dev proxy and the strip degrades gracefully if none is reachable.
 
@@ -130,7 +130,8 @@ npm install
 npm run dev          # conj-pack dev: esbuild dev server (no Vite), live reload
 npm run build        # the REAL store bundle (ConjureOS @bundle) -> dist/recipes.html
 npm run typecheck    # tsc -b --noEmit
-npm test             # theme, catalog paging, pack pin, app type (plain tsx, no framework)
+npm test             # the rules, one file per subject (plain tsx, no framework)
+npm run test:browser # taps through the built app in Chromium; run `npm run build` first
 ```
 
 `npm run dev` is a fast esbuild dev server. It serves and live-reloads your source; it does **not** stand up any part of the ConjureOS bridge — there is no injected shim, so `ai.complete`, `actions.*`, `auth.whoami`, `notify` and the VFS are absent locally (ConjureOS #722). The app's own wrappers (`src/bridge/ai.ts`, `vfs.ts`, `whoami.ts`, and the role and upload calls in `recipesApi.ts`) fall back to in-app stand-ins when the host is missing — canned AI JSON, an in-memory VFS, a pretend admin — so the UI stays iterable; that is the app's code, not `conj-pack`, and it proves nothing about the real bridge. Dev is also **not** the same pipeline as the store build, so code can pass in dev and still break on import.
@@ -174,7 +175,7 @@ The app registers eighteen actions via ConjureOS's [action bridge](https://githu
 
 | Action | Scope | What it does |
 |---|---|---|
-| `searchRecipes({ query?, category?, limit? })` | read | Search the catalog. `ingredients` are canonical names ("chicken breasts"), not lines |
+| `searchRecipes({ query?, category?, limit? })` | read | Search the catalog. `ingredients` are canonical names ("chicken breasts"), not lines; `ingredientLines` has those, unless they could not be loaded |
 | `getCatalogRecipe({ id })` | read | One catalog recipe in full: ingredient lines, instructions, nutrition, photo and its credit |
 | `listCategories()` | read | The category taxonomy with counts |
 | `listChefPicks({ limit? })` | read | The featured chef recipes, newest first |
@@ -194,6 +195,8 @@ Reads (`actions.read`) are side-effect-free, but they are gated too: ConjureOS a
 Every param is validated strictly (types, lengths, id formats); a bad one is rejected with a message, never repaired into a different request. A read that can't reach the backend fails rather than answering empty, because "no recipes" and "couldn't look" lead a caller to different decisions.
 
 `listRecipes`, `searchRecipes` and `getRecipe` are Conjure Pantry's contract (see [How other apps reach this one](#how-other-apps-reach-this-one)); `getCatalogRecipe` and `getSharedRecipe` also satisfy its `recipe` shape. Check `conjureos-pantry/scripts/needs.test.ts` before changing any `returns` schema.
+
+To check for an allergen, read the lines as written: canonical names leave out options and brackets ("or thin flat egg noodles"). `listRecipes`, `getRecipe`, `getCatalogRecipe` and `getSharedRecipe` answer with the lines as `ingredients`; where `ingredients` are names (`searchRecipes`, `listChefPicks`) the lines are in `ingredientLines` (optional).
 
 ## Security posture
 

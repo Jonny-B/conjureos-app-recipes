@@ -43,7 +43,7 @@ export function ChefChat({ recipe, open, onClose }: { recipe: Recipe; open: bool
       const reply = await complete({
         tier: "capable",
         system: CHEF_SYSTEM,
-        maxTokens: 600,
+        maxTokens: 3000,
         // The recipe rides as the FIRST user turn, delimited, not in the
         // system prompt — see recipeContextMessage. The scripted assistant
         // reply after it keeps the turns strictly alternating, so no provider

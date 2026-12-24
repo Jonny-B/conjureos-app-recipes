@@ -22,14 +22,15 @@
  *
  * Accuracy: ~±25-40% on totals. The big sources of error are
  * (a) ambiguous quantity strings ("a pinch", "to taste") which we skip;
- * (b) USDA matching imperfection ("feta cheese" has 15+ entries — we take
- * the first hit); (c) cooking-method effects (a stir-fry adds oil we
+ * (b) USDA matching imperfection (usdaPick.ts chooses among 25 hits); (c) cooking-method effects (a stir-fry adds oil we
  * didn't model). For "should I cook this?" this is fine; for medical-grade
  * macro tracking, route through Phase 12b's calorie tracker instead.
  */
 
 import { vfs } from "../bridge/vfs";
 import type { NutritionStrip, Recipe } from "../types";
+import { secondAmount, withPlainNumber } from "./scaling";
+import { foodWords, pickFood, usdaQuery, type UsdaFood } from "./usdaPick";
 
 /** Dev-project usda-proxy — the runtime default until the host advertises one. */
 const DEV_PROXY_URL = "https://mqpvjlsywrptefgwuztn.supabase.co/functions/v1/usda-proxy";
@@ -157,8 +158,10 @@ interface FoodMacros {
   carbs: number;
 }
 
+/** `v: 1` held USDA's first hit for every food (milk was milk crackers), so it is read no more.
+ *  Raise it again whenever usdaPick.ts picks differently for the same search. */
 interface CacheShape {
-  v: 1;
+  v: 2;
   entries: Record<string, FoodMacros | null>; // null = lookup ran and failed, don't retry every time
 }
 
@@ -170,7 +173,7 @@ async function loadCache(): Promise<CacheShape> {
   try {
     const text = await vfs.read(CACHE_PATH);
     const parsed = JSON.parse(text);
-    if (parsed && parsed.v === 1 && typeof parsed.entries === "object") {
+    if (parsed && parsed.v === 2 && typeof parsed.entries === "object") {
       cache = parsed as CacheShape;
       cacheLoaded = true;
       return cache;
@@ -178,7 +181,7 @@ async function loadCache(): Promise<CacheShape> {
   } catch {
     /* no cache yet */
   }
-  cache = { v: 1, entries: {} };
+  cache = { v: 2, entries: {} };
   cacheLoaded = true;
   return cache;
 }
@@ -195,23 +198,33 @@ async function persistCache(): Promise<void> {
 // ── Quantity parsing ───────────────────────────────────────────────────
 
 const UNIT_TO_GRAMS: Record<string, number> = {
-  g: 1, gram: 1, grams: 1,
-  kg: 1000, kilogram: 1000, kilograms: 1000, kilo: 1000, kilos: 1000,
+  // "gr" is how much of Europe writes grams. Every word the servings stepper
+  // knows (scaling.ts KNOWN_UNITS) has its grams here; amounts.test.ts holds them together.
+  g: 1, gr: 1, gm: 1, gram: 1, grams: 1, gramme: 1,
+  kg: 1000, kilogram: 1000, kilograms: 1000, kilogramme: 1000, kilo: 1000, kilos: 1000,
   mg: 0.001, milligram: 0.001, milligrams: 0.001,
   oz: 28.35, ounce: 28.35, ounces: 28.35,
   lb: 453.6, pound: 453.6, pounds: 453.6,
   // Volume → grams (approximated as if mostly water; good enough for typical foods,
   // wildly off for oils which are ~0.92 g/ml — close enough for ±30% targets)
-  ml: 1, milliliter: 1, milliliters: 1,
+  ml: 1, milliliter: 1, milliliters: 1, millilitre: 1,
+  cl: 10, centiliter: 10, centilitre: 10,
+  dl: 100, deciliter: 100, decilitre: 100,
   l: 1000, liter: 1000, liters: 1000, litre: 1000, litres: 1000,
   tsp: 5, teaspoon: 5, teaspoons: 5,
   tbsp: 15, tbs: 15, tablespoon: 15, tablespoons: 15,
   cup: 240, cups: 240, c: 240,
   pint: 473, pints: 473, pt: 473,
   quart: 946, quarts: 946, qt: 946,
+  gallon: 3785, gal: 3785,
+  // A dash of pepper was 50 g of it, and two sprays of oil were 100 g.
+  dash: 0.6, dashe: 0.6, pinch: 0.4, pinche: 0.4, sprig: 1, spray: 0.3,
   fl: 30, // "fl oz" — handled below
 };
 
+
+/** The units above that measure space, not weight. Singular, as they are looked up. */
+const VOLUME_UNITS = new Set(["cup", "c", "tbsp", "tb", "tbs", "tablespoon", "tsp", "teaspoon", "pint", "pt", "quart", "qt", "ml", "cl", "dl", "l", "liter", "litre"]);
 
 /**
  * Rewrite the catalog's dominant ingredient format so the normal parser can
@@ -231,7 +244,7 @@ const UNIT_TO_GRAMS: Record<string, number> = {
  * matches "diced tomatoes" far better than "can diced tomatoes".
  */
 const CONTAINER_NOUNS =
-  "cans?|jars?|packages?|pkgs?|bags?|boxes|box|containers?|bottles?|tubs?|packets?|envelopes?|cartons?";
+  "cans?|tins?|jars?|packages?|packs?|pkgs?|bags?|boxes|box|containers?|bottles?|tubs?|packets?|envelopes?|cartons?";
 
 // The size is written "(14.5 ounce)", "(28-ounce)" or, without brackets,
 // "15-ounce can": the hyphenated forms fell through to a 50 g per-line guess.
@@ -241,7 +254,7 @@ const SIZED_PAREN = new RegExp(
     ")?\\s*(.+)$",
 );
 const SIZED_HYPHEN = new RegExp(
-  "^(\\d+(?:\\.\\d+)?)?\\s*(\\d+(?:\\.\\d+)?)-([a-z.]+)\\s+(?:" + CONTAINER_NOUNS + ")\\s+(.+)$",
+  "^(?:(\\d+(?:\\.\\d+)?)\\s+)?(\\d+(?:\\.\\d+)?)-([a-z.]+)\\s+(?:" + CONTAINER_NOUNS + ")\\s+(.+)$",
 );
 
 // ...and bare, "1 14 oz can tomatoes": a count, then the size.
@@ -249,8 +262,13 @@ const SIZED_BARE = new RegExp(
   "^(\\d+)\\s+(\\d+(?:\\.\\d+)?)\\s*([a-z.]+)\\s+(?:" + CONTAINER_NOUNS + ")\\s+(.+)$",
 );
 
+// ...and after the container, "1 can (15.5 ounces) beans".
+const SIZED_AFTER = new RegExp(
+  "^(\\d+(?:\\.\\d+)?)?\\s*(?:" + CONTAINER_NOUNS + ")\\s*\\(\\s*(\\d+(?:\\.\\d+)?)[\\s-]*([a-z.]+)\\s*\\)\\s*(.+)$",
+);
+
 function normalizeSizedContainer(text: string): string {
-  const m = text.match(SIZED_PAREN) ?? text.match(SIZED_HYPHEN) ?? text.match(SIZED_BARE);
+  const m = text.match(SIZED_PAREN) ?? text.match(SIZED_AFTER) ?? text.match(SIZED_HYPHEN) ?? text.match(SIZED_BARE);
   if (!m) return text;
   const count = m[1] ? Number(m[1]) : 1;
   const amount = Number(m[2]);
@@ -262,6 +280,28 @@ function normalizeSizedContainer(text: string): string {
   if (UNIT_TO_GRAMS[unit] === undefined) return text;
   return `${round2(count * amount)} ${unit} ${rest}`;
 }
+
+/**
+ * Other ways one amount is written, turned into the one the parser reads:
+ * "2 x 400 g cans tomatoes" is 800 g, "1 kg/2 lb chicken" says the same thing
+ * twice, a dozen is twelve, and "2 x eggs" is 2 eggs.
+ */
+const TIMES = new RegExp(
+  "^(\\d+(?:\\.\\d+)?)\\s*[x\\u00d7]\\s*(\\d+(?:[.,]\\d+)?)[\\s-]*([a-z]+)\\.?\\s+(?:(?:" + CONTAINER_NOUNS + ")\\s+)?(.+)$",
+);
+function oneAmount(text: string): string {
+  const m = text.match(TIMES);
+  if (m && weighs(m[3]!)) return `${round2(Number(m[1]) * Number(m[2]!.replace(",", ".")))} ${m[3]} ${m[4]}`;
+  return text
+    .replace(/^([\d.]+)\s*[x\u00d7]\s+(?=[a-z])/, "$1 ")
+    .replace(/^([\d.]+ ([a-z]+)\.?)\s*\/\s*\d[\d\s.,/]*([a-z]+)\.?\s+/, (all, first, unit, other) => (weighs(unit) && weighs(other) ? `${first} ` : all))
+    .replace(/^([\d.]+)\s+dozens?\s+(?:of\s+)?/, (_all, n) => `${round2(Number(n) * 12)} `)
+    .replace(/^([\d.]+)\s+(?:us\s+)?fluid\s+ounces?\b/, "$1 fl oz");
+}
+const weighs = (unit: string): boolean => UNIT_TO_GRAMS[unit] !== undefined || UNIT_TO_GRAMS[unit.replace(/s$/, "")] !== undefined;
+
+/** More of something than this, by a word nobody listed, is not a count of 50 g pieces: it is not read. */
+const MOST_UNKNOWN_PIECES = 20;
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 /** Size adjectives that must not block a PER_PIECE_GRAMS lookup. */
@@ -289,6 +329,17 @@ const PER_PIECE_GRAMS: Record<string, number> = {
   package: 250, packages: 250,
   slice: 25, slices: 25,
   strip: 20, strips: 20,
+  "chicken breast": 174, "chicken breasts": 174, "chicken thigh": 110, "chicken thighs": 110, fillet: 150, fillets: 150,
+  "sweet potato": 130, "sweet potatoes": 130, pear: 178, pears: 178, peach: 150, peaches: 150,
+  "green onion": 15, "green onions": 15, scallion: 15, scallions: 15, shallot: 30, shallots: 30, jalapeno: 14, jalapenos: 14,
+  "bay leaf": 0.2, "bay leaves": 0.2, "cinnamon stick": 3, "cinnamon sticks": 3, "vanilla bean": 3, "vanilla beans": 3, cube: 4, cubes: 4,
+  "chili pepper": 45, "chili peppers": 45, "cherry tomatoes": 17, "grape tomatoes": 17, bun: 45, buns: 45, roll: 45, rolls: 45,
+  "garlic clove": 3, "garlic cloves": 3, garlic: 40, broccoli: 500, cauliflower: 600, cabbage: 900, lettuce: 500, eggplant: 458, eggplants: 458,
+  "bunch kale": 200, "bunch spinach": 250, "bunch asparagus": 350, mango: 207, mangoes: 207, "butternut squash": 1000, "acorn squash": 430,
+  "pie crust": 180, "puff pastry": 245, "baby back ribs": 680, "chicken drumsticks": 90, "chicken drumstick": 90, drumsticks: 90,
+  "whole chicken": 1300, "rotisserie chicken": 900,
+  "egg white": 33, "egg whites": 33, "egg yolk": 17, "egg yolks": 17,
+  stalk: 40, stalks: 40, block: 400, bunch: 60, handful: 30, packet: 7, tortilla: 45, tortillas: 45, "flour tortillas": 45, "corn tortillas": 26,
 };
 
 const TRACE_INGREDIENTS = new Set([
@@ -301,78 +352,52 @@ const TRACE_INGREDIENTS = new Set([
 interface ParsedIngredient {
   /** Lowercased food name, e.g. "olive oil". */
   name: string;
+  /** The same food with the words that say its state ("cooked rice", "ground beef"), for the USDA search. */
+  food: string;
   /** Best-effort grams. 0 means we couldn't parse a quantity. */
   grams: number;
+  /** `grams` came from a volume, at the density of water. */
+  byVolume: boolean;
   /** Original line text, for debugging the cache file by eye. */
   raw: string;
 }
 
-/**
- * Quantity-token parser — ASCII-only. Earlier versions accepted Unicode
- * fraction characters (1/4, 1/2, 3/4, plus the U+2150..215E block) but
- * the literals corrupted in some ZIP-import pipelines (PowerShell
- * Compress-Archive's default code page, certain editors saving as UTF-16),
- * producing "Invalid regular expression: Range out of order in character
- * class" at iframe parse time. Removed wholesale rather than escaped:
- * the AI generates "1/2 cup" not "1/2 cup", so dropping these is zero
- * loss in practice and the source is now bulletproof against any
- * encoding mishap.
- */
-function parseQuantityToken(token: string): number | null {
-  // Plain number.
-  if (/^\d+$/.test(token)) return Number(token);
-  if (/^\d+\.\d+$/.test(token)) return Number(token);
-  // ASCII fraction like "1/2" or "3/4".
-  const m = token.match(/^(\d+)\/(\d+)$/);
-  if (m) {
-    const num = Number(m[1]);
-    const den = Number(m[2]);
-    if (den !== 0) return num / den;
-  }
-  return null;
-}
+/** A line nobody weighs ("salt and pepper to taste"): it is not one the estimate failed to read. */
+const isTrace = (line: string): boolean => {
+  const said = line.trim().toLowerCase().replace(/,?\s+(?:or\s+)?to taste$/, "");
+  return TRACE_INGREDIENTS.has(said.replace(/^(?:(?:freshly|ground|kosher|sea|coarse|fine) )+/, "")) || said.endsWith(":") || /^(?:non-?stick )?(?:vegetable )?cooking spray\b/.test(said);
+};
 
 export function parseIngredient(line: string): ParsedIngredient | null {
   const lower = line.trim().toLowerCase();
   if (!lower) return null;
-  if (TRACE_INGREDIENTS.has(lower)) return null;
+  if (isTrace(lower)) return null;
 
   // Strip leading list marker / parenthetical asides at the end. ASCII
   // markers only (- and *); Unicode bullet stripped from the class for
   // the same encoding-safety reason as the fraction parser above.
+  // The amount is read the way the servings stepper reads it, so "400g",
+  // "1,5 kg" and "2 or 3" are amounts here too, not a 30 g handful.
   const trimmed = normalizeSizedContainer(
-    lower.replace(/^[-*]\s*/, "").replace(/\s*\([^)]*\)\s*$/, "").trim(),
-  );
+    oneAmount(withPlainNumber(lower.replace(/^[-*]\s*/, "").replace(/\s*\([^)]*\)\s*$/, ""))),
+  ).replace(/^([\d.]+)-(?=([a-z]+)\b)/, (all, n, unit) => (UNIT_TO_GRAMS[unit] === undefined ? all : `${n} `));
   const tokens = trimmed.split(/\s+/);
   if (tokens.length === 0) return null;
 
-  // Pull the leading quantity: one number, plus a fraction after a whole
-  // number ("1 1/2 cups"). Only that: summing every leading number read
-  // "1 14 oz can" as 15 oz.
-  let i = 0;
-  let quantity: number | null = null;
-  const first = tokens[0] ? parseQuantityToken(tokens[0]) : null;
-  if (first !== null) {
-    quantity = first;
-    i = 1;
-    const second = tokens[1];
-    if (/^\d+$/.test(tokens[0]!) && second && /^\d+\/\d+$/.test(second)) {
-      const frac = parseQuantityToken(second);
-      if (frac !== null && frac < 1) {
-        quantity += frac;
-        i = 2;
-      }
-    }
-  }
+  // One number, whatever it was written as. Only the first: "1 14 oz can" is
+  // not 15 oz.
+  const quantity = /^\d+(?:\.\d+)?$/.test(tokens[0]!) ? Number(tokens[0]) : null;
 
   // Find the unit (next token, possibly two for "fl oz")
   let grams = 0;
-  let nameTokens = tokens.slice(i);
+  let byVolume = false;
+  let nameTokens = tokens.slice(quantity === null ? 0 : 1);
 
   if (quantity !== null && nameTokens.length > 0) {
     const t0 = nameTokens[0]!.replace(/\.$/, "");
     const t0Stripped = t0.replace(/s$/, ""); // crude singularize
     const fluidOunces = t0 === "fl" && nameTokens[1]?.replace(/\.$/, "").replace(/s$/, "") === "oz";
+    byVolume = fluidOunces || VOLUME_UNITS.has(t0Stripped);
     if (fluidOunces) {
       grams = quantity * 30;
       nameTokens = nameTokens.slice(2);
@@ -391,29 +416,51 @@ export function parseIngredient(line: string): ParsedIngredient | null {
       // and fell to the 50g guess — 100g instead of 300g — and the same wrong
       // grams drove "running low: need ~Xg" and the "scale to my ingredients"
       // factor, which was off by 3-4x on any adjective-carrying line.
-      const sized = nameTokens.filter((t) => !SIZE_WORDS.has(t));
+      // "1 onion, chopped" is one onion: what is said after the comma is not its name.
+      const named = nameTokens.join(" ").split(",")[0]!.split(" ");
+      const sized = named.filter((t) => !SIZE_WORDS.has(t));
+      const food = foodWords(nameTokens.join(" ")).food;
       const s0 = sized[0]?.replace(/\.$/, "") ?? "";
-      const fullName = nameTokens.join(" ");
+      const fullName = named.join(" ");
       const perPiece =
+        (t0Stripped === "stick" && /\b(?:butter|margarine)\b/.test(fullName) ? 113 : undefined) ??
+        (/\blea(?:f|ves)\b/.test(fullName) && !/\bbay\b/.test(fullName) ? 10 : undefined) ??
+        (t0Stripped === "can" && /\btuna\b/.test(fullName) ? 145 : undefined) ??
         PER_PIECE_GRAMS[fullName] ??
         PER_PIECE_GRAMS[sized.join(" ")] ??
         PER_PIECE_GRAMS[t0] ??
         PER_PIECE_GRAMS[t0Stripped] ??
         PER_PIECE_GRAMS[s0] ??
-        PER_PIECE_GRAMS[s0.replace(/s$/, "")];
+        PER_PIECE_GRAMS[s0.replace(/s$/, "")] ??
+        // "2 ripe avocados", "4 boneless, skinless chicken breasts", "3 garlic cloves".
+        PER_PIECE_GRAMS[food.join(" ")] ??
+        PER_PIECE_GRAMS[food.slice(-2).join(" ")] ??
+        PER_PIECE_GRAMS[named.at(-1)!] ??
+        PER_PIECE_GRAMS[food.at(-1) ?? ""];
       if (perPiece !== undefined) {
         grams = quantity * perPiece;
         // Keep the full name for the USDA search — "eggs" is a better query than "".
       } else {
         // Couldn't quantify. Assume average ~50g of whatever it is so the strip isn't
         // wildly skewed by a missing line; flag downstream that match was uncertain.
-        grams = quantity * 50;
+        // Not for "48 grapes" or a unit nobody listed: that made flour weigh 12.5 kg
+        // and still said every line had been read.
+        grams = quantity > MOST_UNKNOWN_PIECES ? 0 : quantity * 50;
       }
+    }
+    // "1 lb. 4 oz. mushrooms" and "1 cup plus 2 tbsp flour" are one amount in two parts.
+    const second = nameTokens.length < tokens.length - 1 ? secondAmount(t0, nameTokens.join(" ")) : null;
+    const per = second && UNIT_TO_GRAMS[second.unit!.toLowerCase().replace(/s$/, "")];
+    if (per) {
+      grams += second!.count! * per;
+      nameTokens = second!.rest.split(/\s+/);
     }
   } else if (quantity === null) {
     // No leading quantity. Treat as a small handful (~30g) so trace items don't dominate.
     grams = 30;
   }
+
+  const food = `${/\b(?:cans?|canned|tins?|tinned)\b/.test(lower) ? "canned " : ""}${nameTokens.join(" ")}`;
 
   // Drop common modifiers from the front of the name ("fresh", "chopped", etc.) —
   // USDA matches better against the base food.
@@ -426,12 +473,47 @@ export function parseIngredient(line: string): ParsedIngredient | null {
     nameTokens.shift();
   }
   // Trailing modifiers ("to taste", ", divided") — strip after the first comma.
-  const joined = nameTokens.join(" ");
+  // "500 g (1 lb) beef" says its weight twice; the food is beef.
+  const joined = nameTokens.join(" ").replace(/^\([^)]*\)\s*(?=\S)/, "");
   const commaIdx = joined.indexOf(",");
   const name = (commaIdx === -1 ? joined : joined.slice(0, commaIdx)).trim();
   if (!name) return null;
 
-  return { name, grams: Math.max(0, grams), raw: line };
+  return { name, food, grams: Math.max(0, grams), byVolume, raw: line };
+}
+
+/** What a cup of a food weighs when it is far from a cup of water's 240 g. The first that fits, so flour made of almonds comes first. */
+const CUP_GRAMS: [RegExp, number][] = [
+  [/almond flour|coconut flour/, 105],
+  [/peanut butter|almond butter|honey|syrup|molasses/, 300],
+  [/\boil\b|\bbutter\b(?! (?:bean|lettuce))|margarine|shortening|\blard\b/, 220],
+  [/\bmilk\b|cream|vinegar|juice|broth|stock|sauce/, 240],
+  [/panko/, 55],
+  [/cereal|cornflake|corn flake/, 35],
+  [/flour|powdered sugar|confectioner|icing sugar|breadcrumb|bread crumb|cornstarch|corn starch/, 120],
+  [/oregano|italian seasoning|dried (?:basil|thyme|parsley|rosemary|dill|sage|mint)/, 55],
+  [/cumin|paprika|cinnamon|turmeric|nutmeg|(?:chili|chile|curry|garlic|onion) powder|(?:black|cayenne|ground) pepper/, 115],
+  [/chicken|turkey|\bham\b/, 140],
+  [/graham/, 100],
+  [/sugar|\brice\b|quinoa|couscous|lentil|barley/, 190],
+  [/rolled oat|\boats?\b|oatmeal|cocoa|coconut/, 85],
+  [/cooked (?:pasta|macaroni|spaghetti)/, 140],
+  [/pasta|macaroni|noodle|penne/, 100],
+  [/cottage cheese|cream cheese|ricotta/, 235],
+  [/parmesan/, 90],
+  [/cheese|cheddar|mozzarella/, 113],
+  [/spinach|kale|lettuce|arugula|basil|parsley|cilantro|coriander|\bmint\b|\bdill\b/, 28],
+  [/walnut|pecan|almond|cashew|peanut|\bnuts?\b|raisin|cranberr|chocolate chip/, 125],
+  [/mushroom|broccoli|cauliflower|cabbage/, 85],
+  [/onion|celery|carrot|pepper|corn\b|\bpeas\b|berries|blueberr|strawberr|raspberr|pineapple|mango/, 145],
+  [/\bsalt\b/, 290],
+];
+
+/** The grams to count for a line: a cup of flour is 120 g, not a cup of water. */
+export function gramsOf(p: Pick<ParsedIngredient, "food" | "grams" | "byVolume">): number {
+  if (!p.byVolume) return p.grams;
+  const cup = CUP_GRAMS.find(([is]) => is.test(p.food))?.[1] ?? 240;
+  return (p.grams * cup) / 240;
 }
 
 // ── USDA API ──────────────────────────────────────────────────────────
@@ -444,7 +526,7 @@ export function parseIngredient(line: string): ParsedIngredient | null {
  */
 type USDAFetchResult =
   | { kind: "hit"; food: FoodMacros }
-  | { kind: "miss" } // 200 OK + empty foods[] — ingredient not in DB
+  | { kind: "miss" } // 200 OK and none of the hits is the food
   | { kind: "rate-limited" } // 429 — cap reached
   | { kind: "error" }; // network / 500 / unexpected — transient
 
@@ -459,7 +541,8 @@ async function searchUSDA(query: string, signal?: AbortSignal): Promise<USDAFetc
   // by usda-proxy; we just pass the search params it forwards.
   const url = new URL(PROXY_URL);
   url.searchParams.set("query", query);
-  url.searchParams.set("pageSize", "1");
+  url.searchParams.set("pageSize", "25"); // the food is seldom the first hit: usdaPick.ts chooses
+  url.searchParams.set("slim", "1"); // only the nutrients read here; a relay that does not know it sends them all
   url.searchParams.set("dataType", "Foundation,SR Legacy");
   let resp: Response;
   // Stamp the timestamp BEFORE the await so the count reflects "fetch
@@ -500,43 +583,13 @@ async function searchUSDA(query: string, signal?: AbortSignal): Promise<USDAFetc
     return { kind: "error" };
   }
   if (!parsed || typeof parsed !== "object") return { kind: "error" };
-  const json = parsed as {
-    foods?: Array<{
-      fdcId: number;
-      description: string;
-      foodNutrients?: Array<{ nutrientName?: string; value?: number; unitName?: string }>;
-    }>;
-  };
-  const food = json.foods?.[0];
-  if (!food) return { kind: "miss" };
-  let kcal = 0, protein = 0, fat = 0, carbs = 0;
-  let kjFallback = 0;
-  for (const n of food.foodNutrients ?? []) {
-    const name = n.nutrientName ?? "";
-    const value = typeof n.value === "number" ? n.value : 0;
-    if (name === "Energy") {
-      // USDA returns Energy twice for many foods: once in KCAL and once in
-      // kJ (~4.184× the kcal value). The old code took whichever appeared
-      // last, so a trailing kJ row would clobber calories ~4× too high.
-      // Prefer the KCAL row; convert kJ only as a fallback. A missing
-      // unitName is treated as kcal (the search endpoint's default, and
-      // what the old unit-blind code effectively assumed).
-      const unit = (n.unitName ?? "").toUpperCase();
-      if (unit === "KJ") kjFallback = value / 4.184;
-      else kcal = value; // KCAL or unspecified
-    } else if (name === "Protein") protein = value;
-    else if (name === "Total lipid (fat)") fat = value;
-    else if (name === "Carbohydrate, by difference") carbs = value;
-  }
-  if (kcal === 0 && kjFallback > 0) kcal = kjFallback;
-  return {
-    kind: "hit",
-    food: { fdcId: food.fdcId, description: food.description, kcal, protein, fat, carbs },
-  };
+  const foods = (parsed as { foods?: UsdaFood[] }).foods;
+  const food = pickFood(query, Array.isArray(foods) ? foods : []);
+  return food ? { kind: "hit", food } : { kind: "miss" };
 }
 
 /**
- * Resolve a food name to its USDA macros. Cache-first; falls through to a
+ * Resolve a search (`usdaQuery`) to its USDA macros. Cache-first; falls through to a
  * single live search. Caches successes + DB misses forever (the entry won't
  * appear by retrying); does NOT cache rate-limits or transient errors (those
  * are time-bound).
@@ -619,7 +672,7 @@ export async function computeNutrition(
     while (cursor < parsed.length) {
       const idx = cursor++;
       const p = parsed[idx]!;
-      const { macros, rateLimited } = await resolveFood(p.name, signal);
+      const { macros, rateLimited } = await resolveFood(usdaQuery(p.food, p.byVolume), signal);
       results.push({ p, macros, rateLimited });
     }
   }
@@ -633,7 +686,7 @@ export async function computeNutrition(
   let anyRateLimited = false;
   for (const r of results) {
     if (r.macros) {
-      const factor = r.p.grams / 100;
+      const factor = gramsOf(r.p) / 100;
       kcal += r.macros.kcal * factor;
       protein += r.macros.protein * factor;
       fat += r.macros.fat * factor;
@@ -656,7 +709,7 @@ export async function computeNutrition(
       fat: Math.round(fat / servings),
       carbs: Math.round(carbs / servings),
       matched,
-      total: recipe.ingredients.length,
+      total: recipe.ingredients.filter((l) => !isTrace(l)).length,
       est: true,
     },
     rateLimited: anyRateLimited,

@@ -15,9 +15,10 @@
  * (the old VFS markdown path is gone); use recipeIdFromPath() to recover the id.
  */
 import type { CatalogRecipe, Difficulty, NutritionStrip, Recipe, SavedRecipe } from "../types";
-import { ensureTermsAccepted } from "../features/terms";
-import { blockErrorLine, refusalFrom, reportErrorLine } from "../features/refusal";
+import { ensureTermsAccepted, registerTermsLookup } from "../features/terms";
+import { blockErrorLine, refusalFrom, reportErrorLine, serverErrorCode } from "../features/refusal";
 import type { ReportCategory } from "../features/report";
+import { getWhoami } from "./whoami";
 
 /** Dev project recipes-db, used when the host has not injected a URL (conj-pack dev). */
 const DEV_RECIPES_URL = "https://mqpvjlsywrptefgwuztn.supabase.co/functions/v1/recipes-db";
@@ -78,6 +79,8 @@ interface DbRecipe {
   imageUrl: string | null;
   /** True when the photo is AI-generated (server-derived, migration 157). */
   imageAi?: boolean;
+  /** The photo kept under an AI version of it; only for its owner. */
+  imageOriginal?: string | null;
   /** Who the photo is credited to (server-derived, migration 190). */
   imageCredit?: string | null;
   chefFeatured: boolean;
@@ -121,6 +124,7 @@ export function toCatalogRecipe(r: DbRecipe): CatalogRecipe {
     blog: r.blog ?? undefined,
     imageUrl: r.imageUrl ?? undefined,
     imageAi: !!r.imageAi,
+    imageOriginal: r.imageOriginal ?? undefined,
     imageCredit: r.imageCredit ?? undefined,
     chefFeatured: r.chefFeatured,
     mine: !!r.mine,
@@ -143,6 +147,7 @@ export function toSavedRecipe(r: DbRecipe): SavedRecipe {
     blog: r.blog ?? undefined,
     imageUrl: r.imageUrl ?? undefined,
     imageAi: !!r.imageAi,
+    imageOriginal: r.imageOriginal ?? undefined,
     imageCredit: r.imageCredit ?? undefined,
     chefFeatured: r.chefFeatured,
     path: `db:${r.id}`,
@@ -180,6 +185,7 @@ function toPayload(
     summary: recipe.summary ?? null,
     blog: recipe.blog ?? null,
     imageUrl: recipe.imageUrl ?? null,
+    ...(recipe.imageOriginal ? { imageOriginal: recipe.imageOriginal } : {}),
     tokens: recipe.tokens ?? [],
     tags: recipe.tags ?? [],
     sourceUrl: recipe.sourceUrl ?? null,
@@ -269,6 +275,32 @@ async function fetchCatalogPage(offset: number): Promise<{ recipes?: DbRecipe[];
   throw lastError instanceof Error ? lastError : new Error("catalog fetch failed");
 }
 
+const linesById = new Map<string, string[]>();
+
+/**
+ * The full ingredient lines of catalog recipes, by id. The catalog in memory
+ * carries canonical names only. Anything it could not get is left out.
+ */
+export async function fetchCatalogLines(ids: string[]): Promise<Map<string, string[]>> {
+  const missing = ids.filter((id) => !linesById.has(id));
+  if (missing.length) {
+    try {
+      const res = await fetch(apiUrl(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "catalogLines", ids: missing }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!res.ok) throw new Error(`catalogLines ${res.status}`);
+      const { lines } = (await res.json()) as { lines?: Record<string, string[]> };
+      for (const [id, l] of Object.entries(lines ?? {})) linesById.set(id, l);
+    } catch (e) {
+      console.warn("[recipes] ingredient lines not loaded:", e);
+    }
+  }
+  return linesById;
+}
+
 /** One full catalog recipe (ingredients + instructions), fetched when opened. */
 export async function fetchCatalogRecipe(id: string): Promise<CatalogRecipe | null> {
   const res = await fetch(apiUrl(), {
@@ -329,18 +361,8 @@ export async function fetchShared(shareToken: string): Promise<CatalogRecipe | n
 
 // ── per-user ops (remote action, minted identity token) ─────────────────
 
-async function invoke(action: string, params: Record<string, unknown> = {}): Promise<{ recipes?: DbRecipe[]; recipe?: DbRecipe }> {
-  const actions = cjs().actions;
-  if (!actions?.invoke) throw new Error("Recipes backend is unavailable (open this inside ConjureOS).");
-  try {
-    return (await actions.invoke(APP_PATH, REMOTE_ACTION, { action, ...params })) as {
-      recipes?: DbRecipe[];
-      recipe?: DbRecipe;
-    };
-  } catch (e) {
-    // A 422 from the content filter becomes a RecipeRefusal that names its field.
-    throw refusalFrom(e) ?? e;
-  }
+function invoke(action: string, params?: Record<string, unknown>): Promise<{ recipes?: DbRecipe[]; recipe?: DbRecipe }> {
+  return invokeRaw(action, params);
 }
 
 export async function listMine(): Promise<SavedRecipe[]> {
@@ -369,7 +391,9 @@ export async function addRecipe(
  * photo / source — so updating a public recipe (the macros backfill does) made
  * it private and could wipe its category, blog and photo. Undefined fields are
  * left out, so the server keeps what it has. Title, ingredients and
- * instructions always go: the server requires them.
+ * instructions always go: the server requires them. The photo never does: a
+ * screen that is behind would put back, or take off, one it only happens to
+ * hold. A photo change is its own argument (`PhotoChange`).
  */
 function toUpdatePayload(recipe: Recipe & { category?: string; tags?: string[]; tokens?: string[]; sourceUrl?: string; visibility?: string }): Record<string, unknown> {
   const full = toPayload(recipe);
@@ -380,15 +404,37 @@ function toUpdatePayload(recipe: Recipe & { category?: string; tags?: string[]; 
     instructions: full.instructions,
   };
   for (const key of Object.keys(full)) {
-    if (key in out) continue;
+    if (key in out || key === "imageUrl" || key === "imageOriginal") continue;
     if (src[key] !== undefined) out[key] = full[key];
   }
   return out;
 }
 
-export async function updateRecipe(id: string, recipe: Recipe): Promise<SavedRecipe> {
+/** A photo changed on this screen, and the one it was showing before. */
+export interface PhotoChange {
+  /** Null takes the photo off. */
+  url: string | null | undefined;
+  /** The real photo to keep under an AI one. */
+  original?: string;
+  was: string | null | undefined;
+}
+
+/**
+ * recipes-db leaves the photo alone when what is asked no longer fits, because
+ * another screen changed it since (`was`), and answers with the one it has.
+ */
+const photoPayload = (p: PhotoChange) => ({
+  imageUrl: p.url ?? null,
+  imageWas: p.was ?? "",
+  ...(p.original ? { imageOriginal: p.original } : {}),
+});
+
+/** What to say when that happens. */
+export const PHOTO_MOVED = "This recipe's photo was changed on another screen, so it was left as it is now.";
+
+export async function updateRecipe(id: string, recipe: Recipe, photo?: PhotoChange): Promise<SavedRecipe> {
   await beforeContentWrite();
-  const r = await invoke("update", { id, recipe: toUpdatePayload(recipe) });
+  const r = await invoke("update", { id, recipe: { ...toUpdatePayload(recipe), ...(photo ? photoPayload(photo) : {}) } });
   if (!r.recipe) throw new Error("update failed");
   return toSavedRecipe(r.recipe);
 }
@@ -396,18 +442,18 @@ export async function updateRecipe(id: string, recipe: Recipe): Promise<SavedRec
 /**
  * Change ONLY the photo on one of your own recipes. `update` merges only the
  * fields a payload mentions, so this sends the three the server always needs
- * plus `imageUrl` — never `toPayload`'s defaults, whose `visibility:
- * "private"` would quietly unpublish a public recipe. Null clears the photo.
+ * plus the photo — never `toPayload`'s defaults, whose `visibility:
+ * "private"` would quietly unpublish a public recipe.
  */
 export async function setOwnRecipeImage(
   id: string,
   recipe: Pick<Recipe, "title" | "ingredients" | "instructions">,
-  imageUrl: string | null,
+  photo: PhotoChange,
 ): Promise<SavedRecipe> {
   await beforeContentWrite();
   const r = await invoke("update", {
     id,
-    recipe: { title: recipe.title, ingredients: recipe.ingredients, instructions: recipe.instructions, imageUrl },
+    recipe: { title: recipe.title, ingredients: recipe.ingredients, instructions: recipe.instructions, ...photoPayload(photo) },
   });
   if (!r.recipe) throw new Error("update failed");
   return toSavedRecipe(r.recipe);
@@ -452,13 +498,19 @@ export async function setVisibility(id: string, visibility: "public" | "unlisted
  * Create or update a promoted "Chef Payson" recipe (with optional blog). The
  * backend re-verifies the chef role from the minted token; a non-chef caller
  * gets a 403 here. Chef posts are forced public + chef_featured server-side.
+ * On an update the photo is only sent when this screen changed it (`photo`).
  */
 export async function publishChefRecipe(
   recipe: Recipe & { category?: string; tags?: string[]; sourceUrl?: string; blog?: string },
   id?: string,
+  photo?: PhotoChange,
 ): Promise<SavedRecipe> {
   await beforeContentWrite();
-  const r = await invoke("chefUpsert", { ...(id ? { id } : {}), recipe: toPayload(recipe) });
+  const { imageUrl, imageOriginal, ...words } = toPayload(recipe);
+  const first = { imageUrl, ...(imageOriginal ? { imageOriginal } : {}) };
+  const r = await invoke("chefUpsert", id
+    ? { id, recipe: { ...words, ...(photo ? photoPayload(photo) : {}) } }
+    : { recipe: { ...words, ...first } });
   if (!r.recipe) throw new Error("publish failed");
   return toSavedRecipe(r.recipe);
 }
@@ -507,7 +559,7 @@ async function sendReport(action: string, recipeId: string, category: ReportCate
   try {
     await invokeRaw(action, { recipeId, category, ...(details?.trim() ? { details: details.trim() } : {}) });
   } catch (e) {
-    throw new Error(reportErrorLine(e));
+    throw serverErrorCode(e) ? new Error(reportErrorLine(e)) : e;
   }
 }
 
@@ -516,7 +568,7 @@ export async function blockAuthor(recipeId: string): Promise<void> {
   try {
     await invokeRaw("blockAuthor", { recipeId });
   } catch (e) {
-    throw new Error(blockErrorLine(e));
+    throw serverErrorCode(e) ? new Error(blockErrorLine(e)) : e;
   }
 }
 
@@ -524,7 +576,7 @@ export async function unblockAuthor(userId: string): Promise<void> {
   try {
     await invokeRaw("unblockAuthor", { userId });
   } catch (e) {
-    throw new Error(blockErrorLine(e));
+    throw serverErrorCode(e) ? new Error(blockErrorLine(e)) : e;
   }
 }
 
@@ -547,6 +599,18 @@ export async function setUsername(username: string): Promise<string> {
 }
 
 // ── image upload ──────────────────────────────────────────────────────────
+
+/** Whether another photo would be taken: asked before an AI photo is paid for. */
+export async function imageRoom(): Promise<boolean> {
+  if (!isBackendAvailable()) return true;
+  try {
+    return (await invokeRaw<{ room?: boolean }>("imageRoom")).room !== false;
+  } catch (e) {
+    // A recipes-db from before this question; the upload still checks.
+    if (/unknown_action/.test(e instanceof Error ? e.message : String(e))) return true;
+    throw e;
+  }
+}
 
 /**
  * Upload one image (a recipe photo, or a chef post's blog header) and get back
@@ -590,13 +654,16 @@ export interface AppUser {
   banReason?: string | null;
 }
 
-/** Generic remote-action call for endpoints that don't return recipe shapes. */
+/** The one call to the "recipesDb" remote action. */
 async function invokeRaw<T>(action: string, params: Record<string, unknown> = {}): Promise<T> {
   const actions = cjs().actions;
   if (!actions?.invoke) throw new Error("Recipes backend is unavailable (open this inside ConjureOS).");
   try {
     return (await actions.invoke(APP_PATH, REMOTE_ACTION, { action, ...params })) as T;
   } catch (e) {
+    // ConjureOS says "Sign in" offline too, so plainError has to know whether somebody is.
+    if (isSignedOutError(e instanceof Error ? e.message : String(e))) await getWhoami();
+    // A 422 from the content filter becomes a RecipeRefusal that names its field.
     throw refusalFrom(e) ?? e;
   }
 }
@@ -637,6 +704,12 @@ export async function getMyRole(): Promise<MyRole> {
   }
 }
 
+registerTermsLookup(async () => {
+  const r = await getMyRole();
+  if (r.err) throw new Error(r.err);
+  return r.termsVersion;
+});
+
 /** Record acceptance of the Recipes terms (features/terms.ts). */
 export async function acceptTerms(version: string): Promise<void> {
   if (!isBackendAvailable()) return;
@@ -652,10 +725,19 @@ export async function acceptTerms(version: string): Promise<void> {
 }
 
 /** Admin-only: search the user directory (by email / display name). */
-export async function adminListUsers(query = "", limit = 50, offset = 0): Promise<{ users: AppUser[]; total: number }> {
-  if (!isBackendAvailable()) return { users: MOCK_USERS, total: MOCK_USERS.length };
-  const r = await invokeRaw<{ users?: AppUser[]; total?: number }>("adminListUsers", { query, limit, offset });
-  return { users: r.users ?? [], total: r.total ?? 0 };
+export async function adminListUsers(
+  query = "",
+  limit = 50,
+  offset = 0,
+): Promise<{ users: AppUser[]; total: number; nextOffset: number | null }> {
+  if (!isBackendAvailable()) return { users: MOCK_USERS, total: MOCK_USERS.length, nextOffset: null };
+  const r = await invokeRaw<{ users?: AppUser[]; total?: number; nextOffset?: number | null }>("adminListUsers", { query, limit, offset });
+  const users = r.users ?? [];
+  const total = r.total ?? 0;
+  const shown = offset + users.length;
+  // The server says where the next page starts, since it leaves test accounts
+  // out of a page. An older one does not say.
+  return { users, total, nextOffset: r.nextOffset !== undefined ? r.nextOffset : shown < total ? shown : null };
 }
 
 /** Admin-only: set a user's role. */
@@ -689,10 +771,24 @@ export interface ModRecipe {
   visibility: string;
   imageUrl: string | null;
   imageAi: boolean;
+  /** The person's own photo, kept under an AI version of it. */
+  imageOriginal?: string | null;
   imageCredit?: string | null;
   chefFeatured: boolean;
   createdAt: string;
 }
+
+/** What went when a person's content was deleted. A photo someone else's recipe also shows is kept. */
+export interface Purged {
+  recipesDeleted: number;
+  imagesRemoved: number;
+  imagesKept: number;
+}
+const purged = (r: Partial<Purged>): Purged => ({
+  recipesDeleted: r.recipesDeleted ?? 0,
+  imagesRemoved: r.imagesRemoved ?? 0,
+  imagesKept: r.imagesKept ?? 0,
+});
 
 /**
  * Ban a user from Recipes (never their ConjureOS account), optionally deleting
@@ -701,13 +797,13 @@ export interface ModRecipe {
 export async function adminBanUser(
   userId: string,
   opts: { reason?: string; deleteRecipes?: boolean; deleteImages?: boolean } = {},
-): Promise<{ user: AppUser; recipesDeleted: number; imagesRemoved: number }> {
-  const r = await invokeRaw<{ user?: AppUser; recipesDeleted?: number; imagesRemoved?: number }>("adminBanUser", {
+): Promise<{ user: AppUser } & Purged> {
+  const r = await invokeRaw<{ user?: AppUser } & Partial<Purged>>("adminBanUser", {
     userId,
     ...opts,
   });
   if (!r.user) throw new Error("ban failed");
-  return { user: r.user, recipesDeleted: r.recipesDeleted ?? 0, imagesRemoved: r.imagesRemoved ?? 0 };
+  return { user: r.user, ...purged(r) };
 }
 
 export async function adminUnbanUser(userId: string): Promise<AppUser> {
@@ -720,12 +816,8 @@ export async function adminUnbanUser(userId: string): Promise<AppUser> {
 export async function adminPurgeUserContent(
   userId: string,
   what: { recipes?: boolean; images?: boolean },
-): Promise<{ recipesDeleted: number; imagesRemoved: number }> {
-  const r = await invokeRaw<{ recipesDeleted?: number; imagesRemoved?: number }>("adminPurgeUserContent", {
-    userId,
-    ...what,
-  });
-  return { recipesDeleted: r.recipesDeleted ?? 0, imagesRemoved: r.imagesRemoved ?? 0 };
+): Promise<Purged> {
+  return purged(await invokeRaw<Partial<Purged>>("adminPurgeUserContent", { userId, ...what }));
 }
 
 /** Every user-added recipe (not the catalog), newest first; or one user's. */
@@ -741,11 +833,23 @@ export async function adminDeleteRecipe(id: string): Promise<void> {
   await invokeRaw("adminDeleteRecipe", { id });
 }
 
-export async function adminRemoveRecipeImage(id: string): Promise<void> {
-  await invokeRaw("adminRemoveRecipeImage", { id });
+type RecipePhoto = Pick<ModRecipe, "imageUrl" | "imageAi" | "imageOriginal" | "imageCredit">;
+const photoOf = (r: Partial<RecipePhoto> | undefined): RecipePhoto => ({
+  imageUrl: r?.imageUrl ?? null,
+  imageAi: !!r?.imageAi,
+  imageOriginal: r?.imageOriginal ?? null,
+  imageCredit: r?.imageCredit ?? null,
+});
+
+/** Take the photo this admin was looking at off a recipe. Returns the photo it has now. */
+export async function adminRemoveRecipeImage(id: string, was: string | null | undefined): Promise<RecipePhoto> {
+  return photoOf((await invokeRaw<{ recipe?: Partial<RecipePhoto> }>("adminRemoveRecipeImage", { id, imageWas: was ?? "" })).recipe);
 }
 
-/** Put an image the admin just uploaded on ANY recipe, catalog rows included. */
-export async function adminSetRecipeImage(id: string, url: string): Promise<void> {
-  await invokeRaw("adminSetRecipeImage", { id, url });
+/**
+ * Put an image on ANY recipe, catalog rows included: one the admin just
+ * uploaded, or the photo kept under an AI version. Returns the photo it has now.
+ */
+export async function adminSetRecipeImage(id: string, url: string): Promise<RecipePhoto> {
+  return photoOf((await invokeRaw<{ recipe?: Partial<RecipePhoto> }>("adminSetRecipeImage", { id, url })).recipe);
 }

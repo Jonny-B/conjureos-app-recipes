@@ -1,6 +1,6 @@
 {
   "name": "conjureos-app-recipes",
-  "version": "0.61.1",
+  "version": "0.62.3",
   "description": "Recipes for ConjureOS: a library you add to, browse and cook from. Write a recipe, photograph one, or describe a dish and have one written; then cook it step by step.",
   "type": "module",
   "license": "MIT",
@@ -21,7 +21,7 @@
     "actions": {
       "listRecipes": {
         "permission": "actions.read",
-        "description": "List the user's saved recipes, optionally filtered by title or ingredient substring. Returns title, slug, difficulty, cookTime, servings, ingredients, savedAt, madeCount, lastMadeAt, and per-serving nutrition when available.",
+        "description": "List the user's saved recipes, optionally filtered by title or ingredient substring. Returns title, slug, difficulty, cookTime, servings, ingredients (every line as written), savedAt, madeCount, lastMadeAt, and per-serving nutrition when available.",
         "params": {
           "type": "object",
           "properties": {
@@ -80,7 +80,8 @@
                     "type": "array",
                     "items": {
                       "type": "string"
-                    }
+                    },
+                    "description": "Every ingredient line as written, with quantities, options and notes. Read these to check for an allergen."
                   },
                   "savedAt": {
                     "type": "string",
@@ -190,7 +191,7 @@
                 "object",
                 "null"
               ],
-              "description": "Full saved recipe (title, ingredients, instructions, summary, servings, nutrition), or null if no match."
+              "description": "Full saved recipe (title, ingredients as lines, instructions, summary, servings, nutrition), or null if no match."
             }
           },
           "required": [
@@ -228,7 +229,7 @@
                 "servings": {
                   "type": "integer",
                   "minimum": 1,
-                  "maximum": 24,
+                  "maximum": 48,
                   "description": "Defaults to 2 when omitted."
                 },
                 "ingredients": {
@@ -404,7 +405,7 @@
       },
       "searchRecipes": {
         "permission": "actions.read",
-        "description": "Search the built-in recipe catalog (~1,200 recipes) by free text and/or category. Use this to FIND a recipe the user does not already have; listRecipes only sees their own saved library. Each result carries its ingredients as canonical names without quantities (\"chicken breasts\", \"sour cream\"), which is what a caller matching recipes against what is in a kitchen wants.",
+        "description": "Search the built-in recipe catalog (~1,200 recipes) by text and/or category, to find a recipe the user does not have yet; listRecipes has their own. To check for an allergen, read each result's ingredientLines, never its ingredients: those are bare names without quantities (\"sour cream\"), for matching against a kitchen, and leave out options and notes.",
         "params": {
           "type": "object",
           "properties": {
@@ -446,6 +447,13 @@
                       "type": "string"
                     },
                     "description": "Canonical ingredient names, lowercase, no quantities or preparation."
+                  },
+                  "ingredientLines": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Every ingredient line as written, with quantities, options and notes. Read these to check for an allergen. Left out when they could not be loaded."
                   },
                   "category": {
                     "type": "string"
@@ -679,7 +687,7 @@
       },
       "getCatalogRecipe": {
         "permission": "actions.read",
-        "description": "Fetch one catalog recipe in full by the id searchRecipes returned: ingredient lines, instructions, nutrition, photo and its credit. searchRecipes carries only canonical ingredient names; use this to show or cook the recipe.",
+        "description": "Fetch one catalog recipe in full by the id searchRecipes returned: ingredient lines, instructions, nutrition, photo and its credit. searchRecipes has no instructions; use this to show or cook the recipe.",
         "params": {
           "type": "object",
           "properties": {
@@ -790,6 +798,13 @@
                       "type": "string"
                     },
                     "description": "Canonical ingredient names."
+                  },
+                  "ingredientLines": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Every ingredient line as written, with quantities, options and notes. Read these to check for an allergen."
                   },
                   "imageUrl": {
                     "type": "string"
@@ -1050,7 +1065,8 @@
     "dev": "conj-pack dev",
     "build": "npx -y tsx scripts/build-bundle.mjs",
     "typecheck": "tsc -b --noEmit",
-    "test": "npx -y tsx scripts/theme.test.ts && npx -y tsx scripts/catalog.test.ts && npx -y tsx scripts/pack-pin.test.ts && npx -y tsx scripts/app-type.test.ts && npx -y tsx scripts/ugc.test.ts && npx -y tsx scripts/polish.test.ts",
+    "test:browser": "npx -y tsx scripts/screens.browser.test.ts",
+    "test": "npx -y tsx scripts/theme.test.ts && npx -y tsx scripts/catalog.test.ts && npx -y tsx scripts/pack-pin.test.ts && npx -y tsx scripts/app-type.test.ts && npx -y tsx scripts/ugc.test.ts && npx -y tsx scripts/polish.test.ts && npx -y tsx scripts/scaling.test.ts && npx -y tsx scripts/amounts.test.ts && npx -y tsx scripts/usda-pick.test.ts && npx -y tsx scripts/ai-caps.test.ts && npx -y tsx scripts/servings.test.ts && npx -y tsx scripts/terms.test.ts && npx -y tsx scripts/photos.test.ts && npx -y tsx scripts/ingredient-lines.test.ts && npx -y tsx scripts/token-fixes.test.ts",
     "check:pack-pin": "npx -y tsx scripts/pack-pin.ts"
   },
   "dependencies": {

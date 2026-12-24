@@ -1,6 +1,6 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 import { Icon } from "../icons";
-import { plainError } from "../features/plainError";
+import { mayHaveWorked, plainError, UNSURE } from "../features/plainError";
 
 /**
  * The app's one way of telling a user a thing they asked for did not happen.
@@ -25,26 +25,72 @@ export function useActionError(): {
   clear: () => void;
   /** Run a mutation; on failure surface the message instead of swallowing it. */
   run: (fn: () => Promise<unknown>) => Promise<void>;
+  /** Does what failed over. Absent when it may have worked: twice is two copies. */
+  retry?: () => void;
 } {
   const [error, setError] = useState<string | null>(null);
+  const [unsure, setUnsure] = useState(false);
+  const failed = useRef<() => Promise<unknown>>();
   const clear = useCallback(() => setError(null), []);
   const run = useCallback(async (fn: () => Promise<unknown>) => {
     setError(null);
     try {
       await fn();
     } catch (e) {
-      setError(errText(e));
+      failed.current = fn;
+      setUnsure(mayHaveWorked(e));
+      setError(mayHaveWorked(e) ? UNSURE : errText(e));
     }
   }, []);
-  return { error, clear, run };
+  const retry = useCallback(() => {
+    if (failed.current) void run(failed.current);
+  }, [run]);
+  return { error, clear, run, retry: unsure ? undefined : retry };
 }
 
-export function ErrorBanner({ error, onDismiss }: { error: string | null; onDismiss?: () => void }) {
+/** A load that failed: what is missing, why, and Try again. Stays until it works. */
+export function LoadError({ what, why, onRetry }: { what: string; why: string; onRetry: () => Promise<unknown> }) {
+  const [trying, setTrying] = useState(false);
+  return (
+    <div className="status-banner error load-error" role="alert">
+      <Icon name="triangle-exclamation" />
+      <span>
+        {what} {why}
+      </span>
+      <button
+        className="btn ghost"
+        type="button"
+        disabled={trying}
+        onClick={() => {
+          setTrying(true);
+          void onRetry().finally(() => setTrying(false));
+        }}
+      >
+        {trying ? "Trying…" : "Try again"}
+      </button>
+    </div>
+  );
+}
+
+export function ErrorBanner({
+  error,
+  onDismiss,
+  onRetry,
+}: {
+  error: string | null;
+  onDismiss?: () => void;
+  onRetry?: () => void;
+}) {
   if (!error) return null;
   return (
-    <div className="status-banner error" style={{ marginBottom: 8 }}>
+    <div className="status-banner error action-error" role="alert">
       <Icon name="triangle-exclamation" />
       <span>{error}</span>
+      {onRetry && (
+        <button className="btn ghost" type="button" onClick={onRetry}>
+          Try again
+        </button>
+      )}
       {onDismiss && (
         <button className="link-btn" type="button" onClick={onDismiss} style={{ marginLeft: "auto" }}>
           Dismiss

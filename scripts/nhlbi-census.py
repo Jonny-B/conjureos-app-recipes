@@ -427,10 +427,13 @@ def token(line):
     s = re.sub(r"^\d*-?inch\s+", "", s)
     s = re.sub(r"^(cups?|c|tablespoons?|tbsp|teaspoons?|tsp|pounds?|lbs?|ounces?|oz|quarts?|cans?|cloves?|"
                r"slices?|pieces?|stalks?|bunch|heads?|bags?|packages?|pkg|sprigs?|dash|pinch|large|medium|small)\b\.?\s*", "", s)
-    s = s.split(",")[0].split(" or ")[0]
-    s = re.sub(r"\b(fresh|ground|dried|low-sodium|reduced-sodium|fat-free|nonfat|lowfat|low-fat|lite|"
-               r"boneless|skinless|chopped|minced|sliced|diced|rinsed|canned|frozen|uncooked|cooked)\b", " ", s)
-    return " ".join(s.split())
+    # The first piece that names a food: "boneless, skinless chicken breast" is chicken.
+    for piece in re.split(r",| or ", s):
+        piece = re.sub(r"(?<![\w-])(fresh|ground|dried|low-sodium|reduced-sodium|fat-free|nonfat|lowfat|low-fat|lite|"
+                       r"boneless|skinless|chopped|minced|sliced|diced|rinsed|canned|frozen|uncooked|cooked)\b", " ", piece)
+        if piece.strip() not in ("", "grilled"):
+            return " ".join(piece.split())
+    return ""
 
 
 def minutes(v):

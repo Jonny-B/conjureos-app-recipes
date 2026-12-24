@@ -94,6 +94,7 @@ import type {
 } from "../types";
 import type { ChatImage } from "./ai";
 import {
+  libraryChanged,
   listSavedRecipesResult,
   markMade,
   saveRecipe,
@@ -109,6 +110,9 @@ import {
 } from "../features/catalog";
 import { loadBlockedForWrite, blockRecipe, unblockRecipe } from "../features/blocked";
 import { parseDisplayQuantity, scaleRecipe } from "../features/scaling";
+import { plainError } from "../features/plainError";
+import { termsForRequest } from "../features/terms";
+import { RECIPE_LIMITS } from "../features/recipeLimits";
 import * as api from "./recipesApi";
 
 declare global {
@@ -249,11 +253,9 @@ function asSlug(v: unknown): string {
  * length and the lenient loaders it warns about are the ones these handlers
  * were calling. Failing loudly is the only honest answer across a bridge.
  */
-const UNAVAILABLE = "Your recipe library isn't reachable right now — nothing was read. Try again in a moment.";
-
 async function requireLibrary(): Promise<SavedRecipe[]> {
   const r = await listSavedRecipesResult();
-  if (!r.ok) throw new Error(UNAVAILABLE);
+  if (!r.ok) throw new Error(`Your recipes could not be read. ${plainError(r.error)}`);
   return r.recipes;
 }
 
@@ -347,12 +349,23 @@ function projectListed(r: SavedRecipe): ListedRecipe {
   };
 }
 
-async function getRecipe(rawParams?: unknown): Promise<{ recipe: SavedRecipe | null }> {
+async function getRecipe(rawParams?: unknown): Promise<{ recipe: Record<string, unknown> | null }> {
   const p = asObject(rawParams);
   const slug = asSlug(p.slug);
   const all = await requireLibrary();
   const found = all.find((r) => r.slug === slug);
-  return { recipe: found ?? null };
+  if (!found) return { recipe: null };
+  const { imageOriginal: _own, ...recipe } = found;
+  return { recipe };
+}
+
+/** Adding to the library needs the Recipes terms. The caller gets a sentence it can pass on. */
+async function termsFirst(actionName: string): Promise<void> {
+  try {
+    await termsForRequest(actionName);
+  } catch (e) {
+    throw new Error(plainError(e));
+  }
 }
 
 async function addRecipe(rawParams?: unknown): Promise<{ slug: string; path: string }> {
@@ -362,7 +375,7 @@ async function addRecipe(rawParams?: unknown): Promise<{ slug: string; path: str
   const difficulty = asDifficulty(recipeRaw.difficulty);
   const cookTime = asPositiveInt(recipeRaw.cookTime, "recipe.cookTime", 720);
   const servings = recipeRaw.servings !== undefined
-    ? Math.max(1, asPositiveInt(recipeRaw.servings, "recipe.servings", 24))
+    ? Math.max(1, asPositiveInt(recipeRaw.servings, "recipe.servings", RECIPE_LIMITS.servings))
     : 2;
   const ingredients = asStringArray(
     recipeRaw.ingredients,
@@ -389,6 +402,7 @@ async function addRecipe(rawParams?: unknown): Promise<{ slug: string; path: str
     nutrition,
     ...(summary ? { summary } : {}),
   };
+  await termsFirst("addRecipe");
   const saved = await saveRecipe(recipe);
   return { slug: saved.slug, path: saved.path };
 }
@@ -458,6 +472,8 @@ async function importRecipeFromImage(
 ): Promise<{ slug: string; title: string; path: string }> {
   const p = asObject(rawParams);
   const images = asChatImages(p.images);
+  // Before the photo is read, which costs credits.
+  await termsFirst("importRecipeFromImage");
   const recipe = await extractRecipeFromImages(images);
   const saved = await saveRecipe(recipe);
   return { slug: saved.slug, title: saved.title, path: saved.path };
@@ -529,11 +545,16 @@ async function searchRecipes(rawParams?: unknown): Promise<{ recipes: unknown[] 
   await requireCatalog();
   let hits = query ? searchCatalog(query) : getCatalog();
   if (category) hits = hits.filter((r) => r.category.toLowerCase() === category.toLowerCase());
+  hits = hits.slice(0, Math.max(1, limit));
+  // The canonical names leave out options and brackets ("or egg noodles"), so
+  // a caller checking for an allergen needs the lines as written.
+  const lines = await api.fetchCatalogLines(hits.map((r) => r.id));
   return {
-    recipes: hits.slice(0, Math.max(1, limit)).map((r) => ({
+    recipes: hits.map((r) => ({
       id: r.id,
       title: r.title,
       ingredients: Array.isArray(r.tokens) ? [...r.tokens] : [],
+      ...(lines.has(r.id) ? { ingredientLines: lines.get(r.id) } : {}),
       category: r.category,
       difficulty: r.difficulty,
       cookTime: r.cookTime,
@@ -670,8 +691,8 @@ async function getSharedRecipe(rawParams?: unknown): Promise<{ recipe: Record<st
   let r: CatalogRecipe | null;
   try {
     r = await api.fetchShared(token);
-  } catch {
-    throw new Error("Shared recipes aren't reachable right now — try again in a moment.");
+  } catch (e) {
+    throw new Error(`The shared recipe could not be read. ${plainError(e)}`);
   }
   return { recipe: r ? projectCatalog(r) : null };
 }
@@ -683,8 +704,8 @@ async function listChefPicks(rawParams?: unknown): Promise<{ recipes: Record<str
   let picks: CatalogRecipe[];
   try {
     picks = await api.fetchChefLatest(limit);
-  } catch {
-    throw new Error("Chef picks aren't reachable right now — try again in a moment.");
+  } catch (e) {
+    throw new Error(`Chef picks could not be read. ${plainError(e)}`);
   }
   return {
     recipes: picks.map((r) => ({
@@ -696,6 +717,7 @@ async function listChefPicks(rawParams?: unknown): Promise<{ recipes: Record<str
       cookTime: r.cookTime,
       servings: r.servings,
       ingredients: r.tokens,
+      ingredientLines: r.ingredients,
       ...(r.imageUrl ? { imageUrl: r.imageUrl } : {}),
     })),
   };
@@ -822,19 +844,26 @@ export async function registerActions(): Promise<void> {
     // host is too old to expose the bridge. Either way: silently no-op.
     return;
   }
+  // Recipes may be open while another app or Chat does these, and My recipes
+  // went on showing the library from before (live test D8, N6).
+  const shown = <T>(handler: (params?: unknown) => Promise<T>) => async (params?: unknown): Promise<T> => {
+    const done = await handler(params);
+    libraryChanged();
+    return done;
+  };
   await bridge.register({
     listRecipes,
     getRecipe,
-    addRecipe,
-    importRecipeFromImage,
-    markCooked,
+    addRecipe: shown(addRecipe),
+    importRecipeFromImage: shown(importRecipeFromImage),
+    markCooked: shown(markCooked),
     searchRecipes,
     listCategories,
-    setFavorite,
+    setFavorite: shown(setFavorite),
     setBlocked,
     getBlocked,
     scaleSavedRecipe,
-    unmarkCooked,
+    unmarkCooked: shown(unmarkCooked),
     getCatalogRecipe,
     getSharedRecipe,
     listChefPicks,

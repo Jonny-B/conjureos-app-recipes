@@ -66,7 +66,7 @@ export function DescribeScreen({
         <RecipesScreen
           recipes={state.recipes}
           onRestart={() => setState({ kind: "input" })}
-          onCook={(r) => onCook(r, null)}
+          onCook={onCook}
         />
       </div>
     );

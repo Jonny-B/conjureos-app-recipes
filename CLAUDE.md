@@ -42,6 +42,13 @@ catalog's canonical tokens) and declare them `required`. Without that, Pantry
 could plan only from the handful of recipes a user has saved; with an empty
 library it planned nothing at all (ConjureOS #915).
 
+Those tokens leave out options and brackets, which can be the allergen, so an
+answer whose `ingredients` are tokens (`searchRecipes`, `listChefPicks`) also
+carries the lines as written in an optional `ingredientLines` (`searchRecipes`
+asks recipes-db `catalogLines` for them). Everywhere else `ingredients` are the
+lines. ConjureOS cuts a description at 400 characters and an answer at 6,000
+before Chat reads it, so neither is said twice.
+
 The other actions (0.59.0 added `getCatalogRecipe`, `getSharedRecipe`,
 `listChefPicks`, `parseIngredients`, `estimateNutrition`, `scaleRecipe`,
 `unmarkCooked`, and `listRecipes`' `favoritesOnly`/`cookedSince`) are documented
@@ -146,10 +153,13 @@ itself is never a setting: `data-theme` is always written as `"spr"`, and
 (Conjure Pantry locks BOTH axes — Spring and light — so do not copy its
 `theme.ts` here, or this app loses its dark mode.)
 
-`npm test` runs four plain-tsx scripts, no framework: `theme.test.ts` (19
-cases; 18 exercise `theme.ts`, the last reads `src/conjureos-ui.css` off disk to
-guard the re-sync below), `catalog.test.ts` (the catalog's paging, ConjureOS
-#535), `pack-pin.test.ts` and `app-type.test.ts`.
+`npm test` runs plain-tsx scripts, no framework, one per subject
+(`scripts/*.test.ts`). `theme.test.ts` has 19 cases; 18 exercise `theme.ts`, the
+last reads `src/conjureos-ui.css` off disk to guard the re-sync below.
+`npm run test:browser` taps through `dist/recipes.html` in Chromium against a
+stand-in recipes-db (`scripts/browserHarness.ts`). It is not in `npm test`: it
+needs `npm run build` first and Playwright, which is not a dependency here
+(`NODE_PATH=$(npm root -g)` finds a global one), and prints SKIP without it.
 
 `src/conjureos-ui.css` is a VENDORED copy of `@conjureos/ui` `dist/ui.css` and
 must stay at a 1.x version — 0.x had one dark palette and no light/dark axis, so
@@ -224,6 +234,11 @@ page layout, dedupes against the catalog, and writes `scripts/nhlbi-recipes.json
 service-role key). The photo pairing was checked by eye on a contact sheet;
 `NOT_THE_DISH` in the census names the ones rejected.
 
+Some rows' `tokens` lost the food ("unsalted" for unsalted peanuts).
+`scripts/token-fixes.mjs` lists them and `scripts/fix-catalog-tokens.mjs`
+corrects exactly those rows (idempotent, `--dry-run`, per project, service-role
+key).
+
 **Photo credits** (owner decision, 2026-09-28): photos published free for reuse
 alongside free recipes are used without chasing each photo's rights, and any
 stated credit is SHOWN. `recipes.image_credit` (ConjureOS migration 190) is
@@ -253,7 +268,7 @@ Backend half lives in ConjureOS `recipes-db` + migration `157_recipes_moderation
   input goes and that AI can be wrong, 0.59.2). The app asks before the first
   save/upload/AI photo and shows the text under the cog's "Recipe terms";
   recipes-db refuses `add`, `update`, `chefUpsert` and `uploadImage` until
-  accepted. Bump `TERMS_VERSION` (now `2026-10-01`) when the text changes and
+  accepted. Bump `TERMS_VERSION` (now `2026-12-23`) when the text changes and
   everyone is asked again.
 - **AI photos** (`src/features/aiPhoto.ts`): ConjureOS `ai.image.generate`
   (desktop only; billed to the requesting user's credits, an admin's own for
@@ -277,9 +292,20 @@ recipe's ••• menu, and each row of Admin → Recipes — goes through ONE 
   fidelity prompt (`recipeEnhancePrompt`: the same food, only the light, the
   surface and the styling change), stamped **"AI-enhanced"** in the pixels and
   uploaded `ai: true`, so the recipe carries the "AI image" pill. The original
-  is uploaded FIRST and kept: "Use my original" is one tap away, because an
-  edit model can change the food and the person photographed their own dinner.
+  is uploaded FIRST and kept by recipes-db under the AI version
+  (`imageOriginal`): "Use my original" works any day and on any device, because
+  an edit model can change the food and the person photographed their own
+  dinner. An admin's AI photo keeps the person's photo the same way.
 - **Generate with AI** from scratch, stamped "AI-generated" (unchanged).
+
+An AI photo is paid for before it is uploaded. What is happening to a recipe's
+photo is kept per recipe outside the screen (`src/features/photoWork.ts`): leave
+while one is being made and the recipe still says so, and one that never reached
+the recipe is offered there with "Add it to the recipe", which never pays again.
+
+A save sends the photo only when it was changed on that screen, with the one it
+was showing (`imageWas`); recipes-db then leaves alone a photo another screen has
+put there since, and the app shows the one it answers with.
 
 An edit is quoted as a CEILING ("up to N credits", in the editor's picker) and
 charged what the input actually cost, never more. The enhance options hide

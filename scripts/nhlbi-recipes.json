@@ -183,6 +183,7 @@
     "peanut oil",
     "ginger",
     "soy sauce",
+    "chicken breast",
     "sesame oil",
     "sesame seeds",
     "red leaf lettuce",
@@ -467,7 +468,7 @@
     "garlic",
     "cabbage",
     "carrots",
-    "grilled",
+    "chicken breast",
     "soy sauce",
     "phyllo dough sheets",
     "nonstick cooking spray"
@@ -897,7 +898,7 @@
     "garlic",
     "white button mushrooms",
     "broccoli florets",
-    "grilled",
+    "chicken breast",
     "chicken broth",
     "lemon",
     "reduced-fat feta cheese"
@@ -1334,6 +1335,7 @@
     "cornstarch",
     "chicken broth",
     "rice vinegar",
+    "chicken breast",
     "soy sauce",
     "sesame oil",
     "sesame seeds"
@@ -1439,6 +1441,7 @@
    ],
    "tokens": [
     "nonstick cooking spray",
+    "chicken",
     "celery",
     "tomato",
     "green chilies",
@@ -1500,6 +1503,7 @@
     "green bell pepper",
     "red bell pepper",
     "garlic",
+    "chicken breast",
     "no-salt-added tomato sauce",
     "chicken broth",
     "lemon juice",
@@ -1562,6 +1566,7 @@
     "lime juice",
     "cilantro",
     "cumin",
+    "chicken breast",
     "whole-wheat tortillas",
     "salt",
     "chili sauce",
@@ -1973,6 +1978,7 @@
     "crab seasoning",
     "black pepper",
     "whole-wheat flour",
+    "chicken breast",
     "milk",
     "egg white",
     "cornflake cereal",
@@ -2149,7 +2155,7 @@
     "tangy salsa",
     "black beans",
     "broccoli",
-    "grilled",
+    "chicken breast",
     "shredded low-moisture part-skim mozzarella cheese",
     "cilantro",
     "scallions"
@@ -2204,6 +2210,7 @@
     "lemon juice",
     "soft tub margarine",
     "flour",
+    "milk",
     "seedless grapes",
     "cooking spray"
    ],
@@ -2389,6 +2396,7 @@
     "no-salt-added tomatoes",
     "assorted vegetables",
     "brown rice",
+    "chicken breast",
     "sauce from hawaiian huli huli chicken",
     "soy sauce",
     "sesame oil"
@@ -2814,7 +2822,7 @@
     "If you can't find beans labeled \"low sodium,\" compare the Nutrition Facts panels to find the beans with the lowest amount of sodium. Rinsing can help further reduce the sodium level."
    ],
    "tokens": [
-    "olive",
+    "olive oil",
     "garlic",
     "lemon juice",
     "oregano",
@@ -2869,6 +2877,7 @@
     "Recipe Video"
    ],
    "tokens": [
+    "chicken breast",
     "pineapple",
     "wooden skewers",
     "for sauce:",
@@ -3414,6 +3423,7 @@
     "olive oil",
     "garlic",
     "onions",
+    "chicken breasts",
     "soy sauce",
     "vinegar",
     "paprika",
@@ -3469,6 +3479,7 @@
     "parsley",
     "salt",
     "top sirloin",
+    "chicken breast",
     "white onion",
     "cherry tomatoes",
     "red bell pepper",
@@ -3838,6 +3849,7 @@
     "For the salad, combine lemon juice and olive oil, and mix well to make a dressing. Toss the lettuce leaves and cherry tomatoes with the dressing, salt, and pepper."
    ],
    "tokens": [
+    "chicken breasts",
     "egg white",
     "evaporated milk",
     "breadcrumbs",
@@ -4163,7 +4175,7 @@
    ],
    "tokens": [
     "chunky tomato sauce",
-    "grilled",
+    "chicken breast",
     "broccoli",
     "grated parmesan cheese",
     "basil",
@@ -4989,6 +5001,7 @@
     "Serve the parfait immediately, or cover each glass with plastic wrap and chill for up to 2 hours before serving."
    ],
    "tokens": [
+    "vanilla yogurt",
     "bananas",
     "strawberries",
     "crumbled graham crackers",
@@ -5094,6 +5107,7 @@
     "brown sugar",
     "cornstarch",
     "chicken broth",
+    "chicken breast",
     "soy sauce"
    ],
    "nutrition": {
@@ -5290,7 +5304,8 @@
     "fish sauce",
     "cornstarch",
     "chicken broth",
-    "vegetable stir-fry"
+    "vegetable stir-fry",
+    "chicken breast"
    ],
    "nutrition": {
     "calories": 207,
@@ -6019,7 +6034,7 @@
     "garlic",
     "ginger",
     "scallions",
-    "olive",
+    "olive oil",
     "water chestnuts",
     "mixed vegetables",
     "brown rice",
@@ -6072,6 +6087,7 @@
    ],
    "tokens": [
     "dry whole-wheat rotini pasta",
+    "snow peapods",
     "cucumber",
     "carrots",
     "pineapple chunks in juice",

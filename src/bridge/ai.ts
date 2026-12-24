@@ -14,6 +14,15 @@
 
 export type ModelTier = "cheap" | "capable" | "epic";
 
+/**
+ * The least a `capable` or `epic` call may cap its answer at. Those tiers think
+ * before they answer and thinking counts toward `maxTokens`, so a cap sized for
+ * the answer alone can be used up before the first word, and the call is still
+ * charged. A bigger cap costs nothing by itself: the charge is for tokens used.
+ * scripts/ai-caps.test.ts holds every call to it.
+ */
+export const CAPABLE_MIN_MAX_TOKENS = 3000;
+
 export interface ChatImage {
   mediaType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
   /** Raw base64 — no `data:image/...;base64,` prefix. */

@@ -34,7 +34,7 @@ export async function saveRecipe(recipe: Recipe & { category?: string }): Promis
  * No backend at all (standalone conj-pack dev, where there is no actions
  * bridge) IS a genuine empty: there is no library to fail to read.
  */
-export type SavedListing = { ok: true; recipes: SavedRecipe[] } | { ok: false };
+export type SavedListing = { ok: true; recipes: SavedRecipe[] } | { ok: false; error: unknown };
 
 /**
  * At most one legacy import per app load, however many times we list.
@@ -61,10 +61,18 @@ export async function listSavedRecipesResult(): Promise<SavedListing> {
     legacyImport ??= migrateLegacyRecipes().catch(() => {});
     await legacyImport;
     return { ok: true, recipes: await api.listMine() };
-  } catch {
-    return { ok: false };
+  } catch (error) {
+    return { ok: false, error };
   }
 }
+
+const watching = new Set<() => void>();
+/** Told when the library was changed by something other than the screen showing it. */
+export function onLibraryChanged(listener: () => void): () => void {
+  watching.add(listener);
+  return () => void watching.delete(listener);
+}
+export const libraryChanged = (): void => watching.forEach((listener) => listener());
 
 /**
  * Lenient variant for surfaces that BLEND saved recipes into a wider feed

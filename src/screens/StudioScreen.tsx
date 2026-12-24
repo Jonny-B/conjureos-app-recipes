@@ -5,7 +5,9 @@ import { CreateScreen } from "./CreateScreen";
 import { SnapRecipeScreen } from "./SnapRecipeScreen";
 import { RecipeEditor } from "../components/RecipeEditor";
 import { RecipeRow } from "../components/RecipeRow";
+import { LoadError } from "../components/ErrorBanner";
 import { Icon } from "../icons";
+import { plainError } from "../features/plainError";
 import { isRecipeHidden } from "../features/blockedAuthors";
 
 export const CHEF_NAME = "Chef Payson";
@@ -21,24 +23,32 @@ type Mode =
  * publish promoted recipes — via the shared manual/snap create flows in chef
  * mode — each with an optional long-form blog. Publishing marks the recipe
  * chef_featured + public server-side, so it surfaces app-wide as his newest.
+ *
+ * A chef sees the recipes they published, which are the ones they can change.
+ * An admin can change any chef's, so an admin sees them all.
  */
-export function StudioScreen() {
+export function StudioScreen({ isAdmin }: { isAdmin: boolean }) {
   const [mode, setMode] = useState<Mode>({ kind: "list" });
   const [posts, setPosts] = useState<CatalogRecipe[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const refresh = useCallback(() => {
-    fetchChefLatest(50)
-      .then((l) => setPosts(l.filter((r) => !isRecipeHidden(r.id))))
-      .catch(() => setPosts([]));
-  }, []);
+  const refresh = useCallback(async () => {
+    try {
+      const l = await fetchChefLatest(100);
+      setPosts(l.filter((r) => (isAdmin || r.mine) && !isRecipeHidden(r.id)));
+      setError(null);
+    } catch (e) {
+      setError(plainError(e));
+    }
+  }, [isAdmin]);
 
   useEffect(() => {
-    refresh();
+    void refresh();
   }, [refresh]);
 
   const backToList = () => {
     setMode({ kind: "list" });
-    refresh();
+    void refresh();
   };
 
   if (mode.kind === "write" || mode.kind === "snap" || mode.kind === "edit") {
@@ -87,9 +97,10 @@ export function StudioScreen() {
         </button>
       </div>
 
-      <h3 style={{ marginBottom: 8 }}>Your published recipes</h3>
+      <h3 style={{ marginBottom: 8 }}>{isAdmin ? "Published chef recipes" : "Your published recipes"}</h3>
+      {error && <LoadError what="The published recipes could not be loaded." why={error} onRetry={refresh} />}
       {posts === null ? (
-        <div className="center-spinner"><div className="spinner" /></div>
+        !error && <div className="center-spinner"><div className="spinner" /></div>
       ) : posts.length === 0 ? (
         <div className="empty-state">
           <Icon name="bowl-food" className="empty-icon" />

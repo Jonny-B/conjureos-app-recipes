@@ -8,14 +8,15 @@ import {
   type NutritionResult,
 } from "../features/nutrition";
 import { scaleRecipe } from "../features/scaling";
+import { RECIPE_LIMITS } from "../features/recipeLimits";
 import { Icon } from "../icons";
-import { plainError } from "../features/plainError";
+import { ErrorBanner, useActionError } from "../components/ErrorBanner";
 
 interface Props {
   recipes: Recipe[];
   onRestart: () => void;
   /** When set, each card offers "Cook this" → guided cook (with the scaled recipe). */
-  onCook?: (recipe: Recipe) => void;
+  onCook?: (recipe: Recipe, saved: SavedRecipe | null) => void;
 }
 
 /** Per-card nutrition state. See nutrition.ts for the kind union semantics. */
@@ -43,9 +44,9 @@ function toCard(result: NutritionResult): CardNutrition {
 }
 
 export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
-  const [savedIdx, setSavedIdx] = useState<Set<number>>(new Set());
+  const [savedRows, setSavedRows] = useState<Map<number, SavedRecipe>>(new Map());
   const [savingIdx, setSavingIdx] = useState<number | null>(null);
-  const [saveErr, setSaveErr] = useState<string | null>(null);
+  const { error: saveErr, clear: clearSaveErr, run, retry } = useActionError();
   const [nutrition, setNutrition] = useState<CardNutrition[]>(
     () => recipes.map(() => ({ kind: "pending" as const })),
   );
@@ -147,28 +148,26 @@ export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
     }
   };
 
-  const onSave = async (idx: number) => {
-    setSavingIdx(idx);
-    setSaveErr(null);
-    try {
-      const cardState = nutrition[idx];
-      const strip = stripOf(cardState);
-      const saved = await saveRecipe(toPersisted(idx, strip));
-      setSavedIdx((prev) => new Set(prev).add(idx));
-      // A card that is still PENDING has an answer coming; one that is
-      // rate-limited or empty does not, and must not delay or block the save.
-      if (!strip && cardState?.kind === "pending") void backfillNutrition(idx, saved);
-    } catch (err) {
-      setSaveErr(plainError(err));
-    } finally {
-      setSavingIdx(null);
-    }
-  };
+  const onSave = (idx: number) =>
+    run(async () => {
+      setSavingIdx(idx);
+      try {
+        const cardState = nutrition[idx];
+        const strip = stripOf(cardState);
+        const saved = await saveRecipe(toPersisted(idx, strip));
+        setSavedRows((prev) => new Map(prev).set(idx, saved));
+        // A card that is still PENDING has an answer coming; one that is
+        // rate-limited or empty does not, and must not delay or block the save.
+        if (!strip && cardState?.kind === "pending") void backfillNutrition(idx, saved);
+      } finally {
+        setSavingIdx(null);
+      }
+    });
 
   const adjustServings = (idx: number, delta: number) => {
     const recipe = recipes[idx]!;
     const current = Math.max(1, Math.round(recipe.servings * (scaleFactors[idx] ?? 1)));
-    const next = Math.max(1, Math.min(24, current + delta));
+    const next = Math.max(1, Math.min(RECIPE_LIMITS.servings, current + delta));
     const factor = next / recipe.servings;
     setScaleFactors((prev) => prev.map((f, i) => (i === idx ? factor : f)));
   };
@@ -193,12 +192,7 @@ export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
         </div>
       </div>
 
-      {saveErr && (
-        <div className="status-banner error">
-          <Icon name="wand" />
-          <span>{saveErr}</span>
-        </div>
-      )}
+      <ErrorBanner error={saveErr} onDismiss={clearSaveErr} onRetry={retry} />
 
       {anyRateLimited && !bannerDismissed && (
         <RateLimitBanner onDismiss={() => setBannerDismissed(true)} />
@@ -215,14 +209,14 @@ export function RecipesScreen({ recipes, onRestart, onCook }: Props) {
               scaled={scaled}
               factor={factor}
               nutritionState={nutrition[i] ?? { kind: "empty" }}
-              saved={savedIdx.has(i)}
+              saved={savedRows.has(i)}
               saving={savingIdx === i}
               backfilling={backfilling.has(i)}
               anySaving={savingIdx !== null}
               onServingsChange={(delta) => adjustServings(i, delta)}
               onResetScale={() => resetScale(i)}
-              onSave={() => onSave(i)}
-              onCook={onCook ? () => onCook(scaled) : undefined}
+              onSave={() => void onSave(i)}
+              onCook={onCook ? () => onCook(scaled, savedRows.get(i) ?? null) : undefined}
             />
           );
         })}
@@ -292,7 +286,7 @@ function RecipeCard({
           <button
             className="icon-btn"
             onClick={() => onServingsChange(1)}
-            disabled={scaled.servings >= 24}
+            disabled={scaled.servings >= RECIPE_LIMITS.servings}
             title="More servings"
             aria-label="Increase servings"
           >

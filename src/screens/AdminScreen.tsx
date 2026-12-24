@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  PHOTO_MOVED,
   adminBanUser,
   adminDeleteRecipe,
   adminListRecipes,
@@ -12,9 +13,11 @@ import {
   type AppRole,
   type AppUser,
   type ModRecipe,
+  type Purged,
 } from "../bridge/recipesApi";
+import { ErrorBanner, LoadError, useActionError } from "../components/ErrorBanner";
 import { Dropdown, type DropdownOption } from "../components/Dropdown";
-import { costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
+import { UnsavedPhoto, costTag, photoBusyText, usePhotoActions } from "../hooks/usePhotoActions";
 import { RECIPE_PHOTOS_ENABLED } from "../features/flags";
 import { Icon } from "../icons";
 import { plainError } from "../features/plainError";
@@ -89,7 +92,9 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
   const [query, setQuery] = useState("");
   const [users, setUsers] = useState<AppUser[] | null>(null);
   const [total, setTotal] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [next, setNext] = useState<number | null>(null); // where the next page starts
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { error, clear, run: attempt, retry } = useActionError();
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null); // userId mid-update
   const [open, setOpen] = useState<string | null>(null); // userId whose manage panel is open
@@ -100,11 +105,13 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
     try {
       const r = await adminListUsers(q, PAGE, offset);
       if (mine !== seq.current) return;
-      setUsers((prev) => (offset === 0 || !prev ? r.users : [...prev, ...r.users]));
+      // Someone who opens Recipes meanwhile moves up the list and can come round again.
+      setUsers((prev) => (offset === 0 || !prev ? r.users : [...prev, ...r.users.filter((u) => !prev.some((p) => p.userId === u.userId))]));
       setTotal(r.total);
-      setError(null);
+      setNext(r.nextOffset);
+      setLoadError(null);
     } catch (e) {
-      if (mine === seq.current) setError(plainError(e));
+      if (mine === seq.current) setLoadError(plainError(e));
     }
   }, []);
 
@@ -126,18 +133,16 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
    */
   const [confirmRole, setConfirmRole] = useState<{ userId: string; role: AppRole } | null>(null);
 
-  const run = async (u: AppUser, fn: () => Promise<void>) => {
-    setBusy(u.userId);
-    setError(null);
-    setNotice(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(plainError(e));
-    } finally {
-      setBusy(null);
-    }
-  };
+  const run = (u: AppUser, fn: () => Promise<void>) =>
+    attempt(async () => {
+      setBusy(u.userId);
+      setNotice(null);
+      try {
+        await fn();
+      } finally {
+        setBusy(null);
+      }
+    });
 
   const changeRole = (u: AppUser, role: AppRole, confirmed = false) => {
     if (role === u.role) return;
@@ -170,12 +175,8 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
         />
       </div>
 
-      {error && (
-        <div className="status-banner error">
-          <Icon name="triangle-exclamation" />
-          <span>{error}</span>
-        </div>
-      )}
+      <ErrorBanner error={error} onDismiss={clear} onRetry={retry} />
+      {loadError && <LoadError what="The list could not be loaded." why={loadError} onRetry={() => load(query.trim())} />}
       {notice && (
         <div className="status-banner">
           <Icon name="check" />
@@ -184,7 +185,7 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
       )}
 
       {users === null ? (
-        <div className="center-spinner"><div className="spinner" /></div>
+        !loadError && <div className="center-spinner"><div className="spinner" /></div>
       ) : users.length === 0 ? (
         <div className="empty-state">
           <Icon name="magnifying-glass" className="empty-icon" />
@@ -251,10 +252,8 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
                         const r = await adminBanUser(u.userId, opts);
                         replace(r.user);
                         setNotice(
-                          `Banned ${u.email ?? "user"} from Recipes` +
-                            (opts.deleteRecipes || opts.deleteImages
-                              ? ` — ${r.recipesDeleted} recipe(s) and ${r.imagesRemoved} image file(s) deleted.`
-                              : "."),
+                          `Banned ${u.email ?? "user"} from Recipes.` +
+                            (opts.deleteRecipes || opts.deleteImages ? ` ${purgedText(r)}` : ""),
                         );
                         setOpen(null);
                       })
@@ -268,7 +267,7 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
                     onPurge={(what) =>
                       run(u, async () => {
                         const r = await adminPurgeUserContent(u.userId, what);
-                        setNotice(`Deleted ${r.recipesDeleted} recipe(s) and ${r.imagesRemoved} image file(s).`);
+                        setNotice(purgedText(r));
                         setOpen(null);
                       })
                     }
@@ -279,16 +278,20 @@ function UsersView({ myEmail, onViewRecipes }: { myEmail: string | null; onViewR
           })}
         </div>
       )}
-      {users && users.length < total && (
+      {users && next !== null && (
         <div style={{ textAlign: "center" }}>
-          <button className="btn ghost" onClick={() => void load(query.trim(), users.length)}>
-            Show more ({total - users.length} left)
+          <button className="btn ghost" onClick={() => void load(query.trim(), next)}>
+            Show more
           </button>
         </div>
       )}
     </>
   );
 }
+
+const purgedText = (r: Purged): string =>
+  `Deleted ${r.recipesDeleted} recipe(s) and ${r.imagesRemoved} image file(s).` +
+  (r.imagesKept ? ` ${r.imagesKept} image file(s) were kept, because other people's recipes show them.` : "");
 
 /**
  * The per-user actions, behind a ••• so a slip of the finger can't ban
@@ -421,7 +424,8 @@ function RecipesView({ userFilter, onClearUser }: { userFilter: AppUser | null; 
   const [onlyAi, setOnlyAi] = useState(false);
   const [rows, setRows] = useState<ModRecipe[] | null>(null);
   const [total, setTotal] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { error, clear, run: attempt, retry } = useActionError();
   const [busy, setBusy] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const seq = useRef(0);
@@ -440,9 +444,9 @@ function RecipesView({ userFilter, onClearUser }: { userFilter: AppUser | null; 
         if (mine !== seq.current) return;
         setRows((prev) => (offset === 0 || !prev ? r.recipes : [...prev, ...r.recipes]));
         setTotal(r.total);
-        setError(null);
+        setLoadError(null);
       } catch (e) {
-        if (mine === seq.current) setError(plainError(e));
+        if (mine === seq.current) setLoadError(plainError(e));
       }
     },
     [query, userFilter, onlyAi],
@@ -453,17 +457,15 @@ function RecipesView({ userFilter, onClearUser }: { userFilter: AppUser | null; 
     return () => clearTimeout(t);
   }, [load]);
 
-  const run = async (id: string, fn: () => Promise<void>) => {
-    setBusy(id);
-    setError(null);
-    try {
-      await fn();
-    } catch (e) {
-      setError(plainError(e));
-    } finally {
-      setBusy(null);
-    }
-  };
+  const run = (id: string, fn: () => Promise<void>) =>
+    attempt(async () => {
+      setBusy(id);
+      try {
+        await fn();
+      } finally {
+        setBusy(null);
+      }
+    });
   const patch = (id: string, p: Partial<ModRecipe>) =>
     setRows((prev) => (prev ? prev.map((r) => (r.id === id ? { ...r, ...p } : r)) : prev));
 
@@ -490,15 +492,11 @@ function RecipesView({ userFilter, onClearUser }: { userFilter: AppUser | null; 
         )}
       </div>
 
-      {error && (
-        <div className="status-banner error">
-          <Icon name="triangle-exclamation" />
-          <span>{error}</span>
-        </div>
-      )}
+      <ErrorBanner error={error} onDismiss={clear} onRetry={retry} />
+      {loadError && <LoadError what="The list could not be loaded." why={loadError} onRetry={() => load(0)} />}
 
       {rows === null ? (
-        <div className="center-spinner"><div className="spinner" /></div>
+        !loadError && <div className="center-spinner"><div className="spinner" /></div>
       ) : rows.length === 0 ? (
         <div className="empty-state">
           <Icon name="bowl-food" className="empty-icon" />
@@ -590,14 +588,12 @@ function AdminPhotoActions({
 }) {
   const photo = usePhotoActions({
     subject: () => ({ recipe: { title: r.title, ingredients: r.ingredients }, category: r.category }),
-    apply: async (url, ai) => {
-      if (url === null) {
-        await adminRemoveRecipeImage(r.id);
-        onChanged({ imageUrl: null, imageAi: false, imageCredit: null });
-      } else {
-        await adminSetRecipeImage(r.id, url);
-        onChanged({ imageUrl: url, imageAi: ai, imageCredit: null });
-      }
+    original: r.imageOriginal,
+    recipeId: r.id,
+    apply: async (url) => {
+      const now = url === null ? await adminRemoveRecipeImage(r.id, r.imageUrl) : await adminSetRecipeImage(r.id, url);
+      onChanged(now);
+      if (now.imageUrl !== url) throw new Error(PHOTO_MOVED);
     },
   });
   const off = disabled || photo.busy !== null;
@@ -624,7 +620,13 @@ function AdminPhotoActions({
         </button>
       )}
       {photo.original && (
-        <button className="btn ghost" type="button" disabled={off} onClick={() => void photo.restoreOriginal()}>
+        <button
+          className="btn ghost"
+          type="button"
+          disabled={off}
+          onClick={() => void photo.restoreOriginal()}
+          title="Put back the person's own photo"
+        >
           <Icon name="clock-rotate-left" /> Original
         </button>
       )}
@@ -635,6 +637,7 @@ function AdminPhotoActions({
       )}
       {photo.busy && <span className="muted mod-photo-status">{photoBusyText(photo.busy)}</span>}
       {photo.error && <span className="mod-photo-error">{photo.error}</span>}
+      <UnsavedPhoto photo={photo} disabled={disabled} />
     </>
   );
 }

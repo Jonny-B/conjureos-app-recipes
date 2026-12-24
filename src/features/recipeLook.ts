@@ -95,7 +95,7 @@ export function keyIngredients(fi: FeedRecipe, max = 4): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   for (const raw of names) {
-    const n = raw.trim().toLowerCase().replace(LEADING_PAREN, "").replace(LEADING_CONTAINER, "");
+    const n = raw.trim().toLowerCase().replace(LEADING_CONTAINER, "").replace(LEADING_PAREN, "").replace(LEADING_CONTAINER, "");
     if (!n || STAPLES.has(n) || LONE_ADJECTIVES.has(n) || seen.has(n)) continue;
     seen.add(n);
     out.push(n);

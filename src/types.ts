@@ -83,6 +83,11 @@ export interface Recipe {
   /** True when imageUrl is an AI-generated image (server-set; stamped on the pixels). */
   imageAi?: boolean;
   /**
+   * The person's own photo, kept by recipes-db while an AI version of it is
+   * the picture, so it can be put back. Only on your own recipes.
+   */
+  imageOriginal?: string;
+  /**
    * Who the photo is credited to (server-set, migration 190), shown in the
    * picture's top-right corner, the slot an AI image's stamp uses.
    */
