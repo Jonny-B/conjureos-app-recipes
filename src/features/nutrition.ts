@@ -196,20 +196,27 @@ async function persistCache(): Promise<void> {
 // ── Quantity parsing ───────────────────────────────────────────────────
 
 const UNIT_TO_GRAMS: Record<string, number> = {
-  g: 1, gram: 1, grams: 1,
-  kg: 1000, kilogram: 1000, kilograms: 1000, kilo: 1000, kilos: 1000,
+  // "gr" is how much of Europe writes grams. Every word the servings stepper
+  // knows (scaling.ts KNOWN_UNITS) has its grams here; amounts.test.ts holds them together.
+  g: 1, gr: 1, gm: 1, gram: 1, grams: 1, gramme: 1,
+  kg: 1000, kilogram: 1000, kilograms: 1000, kilogramme: 1000, kilo: 1000, kilos: 1000,
   mg: 0.001, milligram: 0.001, milligrams: 0.001,
   oz: 28.35, ounce: 28.35, ounces: 28.35,
   lb: 453.6, pound: 453.6, pounds: 453.6,
   // Volume → grams (approximated as if mostly water; good enough for typical foods,
   // wildly off for oils which are ~0.92 g/ml — close enough for ±30% targets)
-  ml: 1, milliliter: 1, milliliters: 1,
+  ml: 1, milliliter: 1, milliliters: 1, millilitre: 1,
+  cl: 10, centiliter: 10, centilitre: 10,
+  dl: 100, deciliter: 100, decilitre: 100,
   l: 1000, liter: 1000, liters: 1000, litre: 1000, litres: 1000,
   tsp: 5, teaspoon: 5, teaspoons: 5,
   tbsp: 15, tbs: 15, tablespoon: 15, tablespoons: 15,
   cup: 240, cups: 240, c: 240,
   pint: 473, pints: 473, pt: 473,
   quart: 946, quarts: 946, qt: 946,
+  gallon: 3785, gal: 3785,
+  // A dash of pepper was 50 g of it, and two sprays of oil were 100 g.
+  dash: 0.6, dashe: 0.6, pinch: 0.4, pinche: 0.4, sprig: 1, spray: 0.3,
   fl: 30, // "fl oz" — handled below
 };
 
@@ -232,7 +239,7 @@ const UNIT_TO_GRAMS: Record<string, number> = {
  * matches "diced tomatoes" far better than "can diced tomatoes".
  */
 const CONTAINER_NOUNS =
-  "cans?|jars?|packages?|pkgs?|bags?|boxes|box|containers?|bottles?|tubs?|packets?|envelopes?|cartons?";
+  "cans?|tins?|jars?|packages?|packs?|pkgs?|bags?|boxes|box|containers?|bottles?|tubs?|packets?|envelopes?|cartons?";
 
 // The size is written "(14.5 ounce)", "(28-ounce)" or, without brackets,
 // "15-ounce can": the hyphenated forms fell through to a 50 g per-line guess.
@@ -268,6 +275,28 @@ function normalizeSizedContainer(text: string): string {
   if (UNIT_TO_GRAMS[unit] === undefined) return text;
   return `${round2(count * amount)} ${unit} ${rest}`;
 }
+
+/**
+ * Other ways one amount is written, turned into the one the parser reads:
+ * "2 x 400 g cans tomatoes" is 800 g, "1 kg/2 lb chicken" says the same thing
+ * twice, a dozen is twelve, and "2 x eggs" is 2 eggs.
+ */
+const TIMES = new RegExp(
+  "^(\\d+(?:\\.\\d+)?)\\s*[x\\u00d7]\\s*(\\d+(?:[.,]\\d+)?)[\\s-]*([a-z]+)\\.?\\s+(?:(?:" + CONTAINER_NOUNS + ")\\s+)?(.+)$",
+);
+function oneAmount(text: string): string {
+  const m = text.match(TIMES);
+  if (m && weighs(m[3]!)) return `${round2(Number(m[1]) * Number(m[2]!.replace(",", ".")))} ${m[3]} ${m[4]}`;
+  return text
+    .replace(/^([\d.]+)\s*[x\u00d7]\s+(?=[a-z])/, "$1 ")
+    .replace(/^([\d.]+ ([a-z]+)\.?)\s*\/\s*\d[\d\s.,/]*([a-z]+)\.?\s+/, (all, first, unit, other) => (weighs(unit) && weighs(other) ? `${first} ` : all))
+    .replace(/^([\d.]+)\s+dozens?\s+(?:of\s+)?/, (_all, n) => `${round2(Number(n) * 12)} `)
+    .replace(/^([\d.]+)\s+(?:us\s+)?fluid\s+ounces?\b/, "$1 fl oz");
+}
+const weighs = (unit: string): boolean => UNIT_TO_GRAMS[unit] !== undefined || UNIT_TO_GRAMS[unit.replace(/s$/, "")] !== undefined;
+
+/** More of something than this, by a word nobody listed, is not a count of 50 g pieces: it is not read. */
+const MOST_UNKNOWN_PIECES = 20;
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 /** Size adjectives that must not block a PER_PIECE_GRAMS lookup. */
@@ -324,7 +353,7 @@ export function parseIngredient(line: string): ParsedIngredient | null {
   // The amount is read the way the servings stepper reads it, so "400g",
   // "1,5 kg" and "2 or 3" are amounts here too, not a 30 g handful.
   const trimmed = normalizeSizedContainer(
-    withPlainNumber(lower.replace(/^[-*]\s*/, "").replace(/\s*\([^)]*\)\s*$/, "")),
+    oneAmount(withPlainNumber(lower.replace(/^[-*]\s*/, "").replace(/\s*\([^)]*\)\s*$/, ""))),
   ).replace(/^([\d.]+)-(?=([a-z]+)\b)/, (all, n, unit) => (UNIT_TO_GRAMS[unit] === undefined ? all : `${n} `));
   const tokens = trimmed.split(/\s+/);
   if (tokens.length === 0) return null;
@@ -363,6 +392,7 @@ export function parseIngredient(line: string): ParsedIngredient | null {
       const s0 = sized[0]?.replace(/\.$/, "") ?? "";
       const fullName = nameTokens.join(" ");
       const perPiece =
+        (t0Stripped === "stick" && /\b(?:butter|margarine)\b/.test(fullName) ? 113 : undefined) ??
         PER_PIECE_GRAMS[fullName] ??
         PER_PIECE_GRAMS[sized.join(" ")] ??
         PER_PIECE_GRAMS[t0] ??
@@ -375,7 +405,9 @@ export function parseIngredient(line: string): ParsedIngredient | null {
       } else {
         // Couldn't quantify. Assume average ~50g of whatever it is so the strip isn't
         // wildly skewed by a missing line; flag downstream that match was uncertain.
-        grams = quantity * 50;
+        // Not for "48 grapes" or a unit nobody listed: that made flour weigh 12.5 kg
+        // and still said every line had been read.
+        grams = quantity > MOST_UNKNOWN_PIECES ? 0 : quantity * 50;
       }
     }
     // "1 lb. 4 oz. mushrooms" and "1 cup plus 2 tbsp flour" are one amount in two parts.
@@ -401,7 +433,8 @@ export function parseIngredient(line: string): ParsedIngredient | null {
     nameTokens.shift();
   }
   // Trailing modifiers ("to taste", ", divided") — strip after the first comma.
-  const joined = nameTokens.join(" ");
+  // "500 g (1 lb) beef" says its weight twice; the food is beef.
+  const joined = nameTokens.join(" ").replace(/^\([^)]*\)\s*(?=\S)/, "");
   const commaIdx = joined.indexOf(",");
   const name = (commaIdx === -1 ? joined : joined.slice(0, commaIdx)).trim();
   if (!name) return null;

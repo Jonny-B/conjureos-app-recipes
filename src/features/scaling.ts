@@ -38,11 +38,12 @@ const FRACTION_SIGNS = new RegExp(`\\s*${FRACTION_SIGN}`, "g");
 /**
  * The amount a line starts with, written one way instead of several: a
  * fraction sign becomes "1/2", "1-1/2" becomes "1 1/2", "1,000 g" loses its
- * comma, "1,5 kg" becomes "1.5 kg", and "400g" is parted from its unit.
+ * comma, "1,5 kg" becomes "1.5 kg", ".5 kg" "0.5 kg", and "400g" is parted from
+ * its unit.
  * Everything after it stays as the person wrote it.
  */
 function plainAmount(raw: string): string {
-  const line = raw.replace(/(\d)\u2044(?=\d)/g, "$1/");
+  const line = raw.replace(/(\d)\u2044(?=\d)/g, "$1/").replace(/^(\s*)\.(?=\d)/, "$10.");
   const lead = line.match(LEADING)?.[0];
   if (lead === undefined) return line;
   const rest = line.slice(lead.length);
@@ -66,19 +67,22 @@ interface DisplayQuantity {
   rest: string;
 }
 
-const KNOWN_UNITS = new Set([
-  "g", "gram", "grams",
-  "kg", "kilogram", "kilograms", "kilo", "kilos",
+export const KNOWN_UNITS: ReadonlySet<string> = new Set([
+  "g", "gr", "gm", "gms", "gram", "grams", "gramme", "grammes",
+  "kg", "kgs", "kilogram", "kilograms", "kilogramme", "kilogrammes", "kilo", "kilos",
   "mg", "milligram", "milligrams",
   "oz", "ounce", "ounces",
   "lb", "lbs", "pound", "pounds",
-  "ml", "milliliter", "milliliters",
+  "ml", "mls", "milliliter", "milliliters", "millilitre", "millilitres",
+  "cl", "centiliter", "centiliters", "centilitre", "centilitres",
+  "dl", "deciliter", "deciliters", "decilitre", "decilitres",
   "l", "liter", "liters", "litre", "litres",
   "tsp", "teaspoon", "teaspoons",
   "tbsp", "tbs", "tablespoon", "tablespoons",
   "cup", "cups", "c",
   "pint", "pints", "pt",
   "quart", "quarts", "qt",
+  "gallon", "gallons", "gal",
 ]);
 
 /** How many of a smaller unit make one of the bigger, for "1 lb. 4 oz.": the pairs people write together. */

@@ -1,5 +1,6 @@
 /** The calorie estimate and the names under a recipe read an amount however it is written (live test D8, M3 and M4). Plain tsx. */
 import { parseIngredient } from "../src/features/nutrition";
+import { KNOWN_UNITS } from "../src/features/scaling";
 import { keyIngredients } from "../src/features/recipeLook";
 import type { FeedRecipe } from "../src/types";
 
@@ -39,6 +40,49 @@ is("1 15-ounce can beans", "beans", 425);
 is("15-ounce can beans", "beans", 425);
 is("1 14 oz can tomatoes", "tomatoes", 397);
 is("14\u00BD-ounce can tomatoes", "tomatoes", 411);
+
+// Units as much of the world writes them (live test D8, third run, N4): "250 gr flour" was 12.5 kg.
+is("250 gr flour", "flour", 250);
+is("250gr flour", "flour", 250);
+is("250 gms flour", "flour", 250);
+is("250 grammes flour", "flour", 250);
+is("500 millilitres milk", "milk", 500);
+is("20 cl cream", "cream", 200);
+is("2 dl cream", "cream", 200);
+is(".5 kg mince", "mince", 500);
+is("1 gallon milk", "milk", 3785);
+is("1 stick butter", "stick butter", 113);
+is("2 sticks unsalted butter, softened", "sticks unsalted butter", 226);
+is("1 stick cinnamon", "stick cinnamon", 50);
+is("1 dozen eggs", "eggs", 600);
+is("6 us fluid ounces orange juice", "orange juice", 180);
+is("2 dashes hot sauce", "hot sauce", 1.2);
+is("2 sprays of nonstick cooking spray", "nonstick cooking spray", 0.6);
+
+// One amount said as a sum, or twice.
+is("2 x 400g cans chopped tomatoes", "tomatoes", 800);
+is("2 x 400 g tins of tomatoes", "tomatoes", 800);
+is("2x400g tins tomatoes", "tomatoes", 800);
+is("2 x eggs", "eggs", 100);
+is("1kg/2lb chicken", "chicken", 1000);
+is("25 g / 1 oz butter", "butter", 25);
+is("250g/9 1/2 oz flour", "flour", 250);
+is("500 g (1 lb 2 oz) beef mince", "beef mince", 500);
+is("1/2 cup milk", "milk", 120);
+
+// More pieces than anyone counts, of something nobody listed, is not read, and is not said to be.
+is("48 red seedless grapes, rinsed", "red seedless grapes", 0);
+is("250 blobs flour", "blobs flour", 0);
+is("24 eggs", "eggs", 1200);
+
+// Both halves know the same units: the stepper scales what the estimate weighs.
+for (const unit of KNOWN_UNITS) {
+  const got = parseIngredient(`3 ${unit} flour`);
+  if (got?.name !== "flour" || got.grams === 150) {
+    failures++;
+    console.error(`FAIL the estimate does not know the unit "${unit}"`, got);
+  }
+}
 
 // What was read right before still is.
 is("2 large onions", "onions", 300);
