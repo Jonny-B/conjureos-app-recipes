@@ -1,6 +1,6 @@
 {
   "name": "conjureos-app-recipes",
-  "version": "0.62.2",
+  "version": "0.62.3",
   "description": "Recipes for ConjureOS: a library you add to, browse and cook from. Write a recipe, photograph one, or describe a dish and have one written; then cook it step by step.",
   "type": "module",
   "license": "MIT",
@@ -1066,7 +1066,7 @@
     "build": "npx -y tsx scripts/build-bundle.mjs",
     "typecheck": "tsc -b --noEmit",
     "test:browser": "npx -y tsx scripts/screens.browser.test.ts",
-    "test": "npx -y tsx scripts/theme.test.ts && npx -y tsx scripts/catalog.test.ts && npx -y tsx scripts/pack-pin.test.ts && npx -y tsx scripts/app-type.test.ts && npx -y tsx scripts/ugc.test.ts && npx -y tsx scripts/polish.test.ts && npx -y tsx scripts/scaling.test.ts && npx -y tsx scripts/amounts.test.ts && npx -y tsx scripts/ai-caps.test.ts && npx -y tsx scripts/servings.test.ts && npx -y tsx scripts/terms.test.ts && npx -y tsx scripts/photos.test.ts && npx -y tsx scripts/ingredient-lines.test.ts && npx -y tsx scripts/token-fixes.test.ts",
+    "test": "npx -y tsx scripts/theme.test.ts && npx -y tsx scripts/catalog.test.ts && npx -y tsx scripts/pack-pin.test.ts && npx -y tsx scripts/app-type.test.ts && npx -y tsx scripts/ugc.test.ts && npx -y tsx scripts/polish.test.ts && npx -y tsx scripts/scaling.test.ts && npx -y tsx scripts/amounts.test.ts && npx -y tsx scripts/usda-pick.test.ts && npx -y tsx scripts/ai-caps.test.ts && npx -y tsx scripts/servings.test.ts && npx -y tsx scripts/terms.test.ts && npx -y tsx scripts/photos.test.ts && npx -y tsx scripts/ingredient-lines.test.ts && npx -y tsx scripts/token-fixes.test.ts",
     "check:pack-pin": "npx -y tsx scripts/pack-pin.ts"
   },
   "dependencies": {
