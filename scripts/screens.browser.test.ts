@@ -178,18 +178,22 @@ await flow("after Don't allow", async () => {
 });
 
 await flow("offline, or signed out", async () => {
-  for (const [signedIn, words] of [
-    [true, "Could not reach Recipes. Check your connection and try again."],
-    [false, "You are not signed in to ConjureOS. Sign in, then try again."],
+  const GENERAL = "Sign in to use this feature - it talks to the app's backend on your behalf.";
+  // ConjureOS's own reason for an account it turned away comes under the same code, and is shown as it is.
+  const held = "This account is suspended for breaking the ConjureOS rules. Think this is a mistake? Write to support@conjureos.com.";
+  for (const [signedIn, said, words] of [
+    [true, GENERAL, "Could not reach Recipes. Check your connection and try again."],
+    [false, GENERAL, "You are not signed in to ConjureOS. Sign in, then try again."],
+    [true, held, held],
   ] as const) {
     const server = withCatalog();
     server.signedIn = signedIn;
-    server.refused = kernelError("REQUIRES_AUTH", "Sign in to use this feature - it talks to the app's backend on your behalf.");
+    server.refused = kernelError("REQUIRES_AUTH", said);
     const page = await open(browser, server);
     await page.locator(".browse-list").getByText("Bean Soup").click();
     await button(page, "More actions").click();
     await button(page, "Save to my recipes").click();
-    ok(await page.locator(".action-error").getByText(words).waitFor().then(() => true, () => false), `L23 ${signedIn ? "signed in and offline" : "signed out"} is told so`);
+    ok(await page.locator(".action-error").getByText(words).waitFor().then(() => true, () => false), `L23 ${said === held ? "an account ConjureOS turned away" : signedIn ? "signed in and offline" : "signed out"} is told so`);
     await page.context().close();
   }
 });
