@@ -118,6 +118,17 @@ async function main(): Promise<void> {
   refused = null;
   await updateRecipe("r1", recipe);
   ok((await why(generateRecipePhoto(recipe, null, "r1"))) === "ok" && made === 1, "SB2 and again once it can be changed", made);
+  // One that does look at it says when the recipe can be changed again (review L4).
+  made = 0;
+  refused = said409("recipe_locked");
+  room = () => {
+    throw new Error(refused!);
+  };
+  await why(updateRecipe("r2", recipe));
+  ok((await why(generateRecipePhoto(recipe, null, "r2"))) === LOCKED && made === 0, "L4 no photo while it is locked", made);
+  refused = null;
+  room = () => ({ room: true });
+  ok((await why(generateRecipePhoto(recipe, null, "r2"))) === "ok" && made === 1, "L4 one is made as soon as the lock is off, with no change in between", made);
   console.warn = warn;
 
   purge = { recipesDeleted: 3, recipesHeld: 1, imagesRemoved: 2, imagesKept: 1 };

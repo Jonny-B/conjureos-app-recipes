@@ -111,6 +111,8 @@ export class FakeServer {
   /** What the app asked for, in order. */
   log: { action: string; params: Any }[] = [];
   aiCalls: string[] = [];
+  /** The last request for text. */
+  asked: { system?: string } = {};
   terms: string | null = TERMS_VERSION;
   role = "user";
   room = true;
@@ -307,7 +309,7 @@ const PAGE = `
       register: async (handlers) => { window.__handlers = handlers; },
     },
     ai: {
-      complete: async () => ({ content: JSON.stringify(await call("ai", "complete")) }),
+      complete: async (req) => ({ content: JSON.stringify(await call("ai", "complete", req)) }),
       capabilities: async () => ["image.generate", "image.edit"].map((capability) => (
         { capability, available: true, options: [{ id: "high", credits: 8 }] })),
       image: { generate: image("generate"), edit: image("edit") },
@@ -352,6 +354,7 @@ async function context(browser: Any, server: FakeServer, { width = 390, height =
       if (op === "whoami") return { value: { signedIn: server.signedIn } };
       if (op === "invoke") return { value: await server.invoke(args[0], args[1]) };
       server.aiCalls.push(args[0]);
+      if (args[1]) server.asked = args[1];
       await server.aiGate;
       const bad = server.failing.get(`ai:${args[0]}`);
       if (bad) throw bad;

@@ -902,6 +902,26 @@ await flow("adding a step and an ingredient", async () => {
   await page.context().close();
 });
 
+await flow("Ask the chef, which declines", async () => {
+  const danger = "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+  const suspended = "This account is suspended for breaking the ConjureOS rules. Think this is a mistake? Write to support@conjureos.com.";
+  const server = withCatalog();
+  const page = await open(browser, server);
+  await page.locator(".browse-list").getByText("Bean Soup").click();
+  await button(page, /^(Start cooking|Cook)/).first().click();
+  await button(page, "Ask the chef").click();
+  for (const [said, shown] of [[`Claude declined this request (self_harm). ${danger}`, danger], [suspended, suspended]] as const) {
+    server.failing.set("ai:complete", new Error(said));
+    await page.locator(".chef-input input").fill("I had a bad day");
+    await button(page, "Send").click();
+    const alert = page.locator(".chef-thread [role=alert]");
+    await alert.getByText(shown, { exact: true }).waitFor();
+    ok((await alert.innerText()).trim() === shown, "M3 only ConjureOS's sentence is shown", await alert.innerText());
+  }
+  ok(/ONE EXCEPTION.*local emergency number/.test(server.asked.system ?? ""), "M3 the chef is told what to say to someone in danger");
+  await page.context().close();
+});
+
 await flow("asked by Chat in sight", async () => {
   const server = new FakeServer();
   server.terms = null;

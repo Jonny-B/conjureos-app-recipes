@@ -64,6 +64,16 @@ ok(/^Recipes may send photos/.test(plainError(new Error("ai_consent_late: Recipe
 for (const m of ["actions.invoke timeout", "ai.complete timeout", "timed out"]) {
   ok(plainError(new Error(m)) === "That took too long. Try again.", `"${m}" is not shown as it is`);
 }
+// Bug hunt D11 review M3: a message the AI declined names a category, which is not for the person who wrote it.
+const danger = "If you are in danger or thinking about hurting yourself, please call your local emergency number or a crisis line now (988 in the US), or talk to someone you trust.";
+ok(plainError(new Error(`Claude declined this request (self_harm). ${danger}`)) === danger, "someone who may be in danger reads what is for them, and only that");
+ok(plainError(new Error("Claude declined this request (cyber).")) === "The AI declined that. Try it a different way.", "any other one says it declined");
+for (const said of [
+  "This account is suspended for breaking the ConjureOS rules. Think this is a mistake? Write to support@conjureos.com.",
+  "Open ConjureOS to read and accept the Terms of Service, then try again.",
+]) {
+  ok(plainError(new Error(said)) === said, "an account ConjureOS turned away reads why");
+}
 // Bug hunt D8 L14: what ConjureOS says about who you are, without the address, and with its own way to the switch.
 const chose = (where: string) => plainError(new Error(`You chose "Don't allow" for sending who you are to https://x.supabase.co. To change that, open ${where}.`));
 const asked = `You chose "Don't allow" when ConjureOS asked if Recipes may know who you are. To change that, open `;

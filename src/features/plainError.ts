@@ -44,6 +44,11 @@ function identityError(raw: string): string | null {
   return null;
 }
 
+/** The AI declined. For someone who may be in danger ConjureOS adds a sentence of
+ *  its own, and that is all they read; the rest names a category. */
+const DECLINED = /declined this request\b/i;
+const DANGER_LINE = /If you are in danger\b.*/is;
+
 const TIMED_OUT = /time(?:d )?out$/i;
 
 export const UNSURE = "That took too long, and may have worked. Check before you try again.";
@@ -55,6 +60,7 @@ export function plainError(e: unknown): string {
   const raw = (e instanceof Error ? e.message : String(e ?? "")).replace(/^[a-z]+(?:_[a-z]+)+:\s+/, "");
   const identity = identityError(raw);
   if (identity) return identity;
+  if (DECLINED.test(raw)) return DANGER_LINE.exec(raw)?.[0].trim() ?? "The AI declined that. Try it a different way.";
   const code = serverErrorCode(e);
   const looksRaw = /HTTP\s*\d{3}|Remote action failed|[{}]|"error"|^TypeError|Failed to fetch|NetworkError|unknown_action|^timed out$|^[\w.]+ timeout$/i.test(raw);
   if (!looksRaw && raw.trim()) return raw;

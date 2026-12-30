@@ -603,18 +603,19 @@ export async function setUsername(username: string): Promise<string> {
 /**
  * Whether another photo would be taken: asked before an AI photo is paid for.
  * Throws when the recipe it is for is one recipes-db keeps as it is: said by
- * the server, or known here from a change it refused (an older one ignores `id`).
+ * the server, or by an older one, which ignores `id`, to a change (`keptAsIs`).
  */
 export async function imageRoom(recipeId?: string): Promise<boolean> {
   if (!isBackendAvailable()) return true;
-  if (recipeId && keptAsIs.has(recipeId)) throw keptAsIs.get(recipeId);
+  let room = true;
   try {
-    return (await invokeRaw<{ room?: boolean }>("imageRoom", recipeId ? { id: recipeId } : {})).room !== false;
+    room = (await invokeRaw<{ room?: boolean }>("imageRoom", recipeId ? { id: recipeId } : {})).room !== false;
   } catch (e) {
     // A recipes-db from before this question; the upload still checks.
-    if (/unknown_action/.test(e instanceof Error ? e.message : String(e))) return true;
-    throw e;
+    if (!/unknown_action/.test(e instanceof Error ? e.message : String(e))) throw e;
   }
+  if (recipeId && keptAsIs.has(recipeId)) throw keptAsIs.get(recipeId);
+  return room;
 }
 
 /**
@@ -659,7 +660,9 @@ export interface AppUser {
   banReason?: string | null;
 }
 
-/** Recipes the server refused to change, by id, with what it said, until a change goes through. */
+/** Recipes the server refused to change, by id, with what it said, until a change
+ *  goes through. Not kept where `imageRoom` says so itself: it is asked each time,
+ *  and knows when the recipe can be changed again. */
 const keptAsIs = new Map<string, unknown>();
 const CHANGES = new Set(["update", "chefUpsert", "adminSetRecipeImage"]);
 
@@ -673,7 +676,10 @@ async function invokeRaw<T>(action: string, params: Record<string, unknown> = {}
     if (id && CHANGES.has(action)) keptAsIs.delete(id);
     return r;
   } catch (e) {
-    if (id && action !== "imageRoom" && isKeptAsIs(e)) keptAsIs.set(id, e);
+    if (id && action !== "imageRoom" && isKeptAsIs(e)) {
+      keptAsIs.set(id, e);
+      void invokeRaw("imageRoom", { id }).catch((said) => isKeptAsIs(said) && keptAsIs.delete(id));
+    }
     // ConjureOS says "Sign in" offline too, so plainError has to know whether somebody is.
     if (isSignedOutError(e instanceof Error ? e.message : String(e))) await getWhoami();
     // A 422 from the content filter becomes a RecipeRefusal that names its field.

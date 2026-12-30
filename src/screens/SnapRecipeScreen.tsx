@@ -94,7 +94,7 @@ export function SnapRecipeScreen({
   return (
     <>
       {error && (
-        <div className="status-banner error" style={{ marginBottom: 16 }}>
+        <div className="status-banner error" role="alert" style={{ marginBottom: 16 }}>
           <Icon name="triangle-exclamation" />
           <span>{error}</span>
         </div>

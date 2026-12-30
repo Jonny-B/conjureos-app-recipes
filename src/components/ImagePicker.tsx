@@ -121,7 +121,7 @@ export function ImagePicker({
 
       {working && value && <p className="muted image-picker-status">{photoBusyText(photo.busy!)}</p>}
       {photo.error && (
-        <div className="status-banner error" style={{ marginTop: 8 }}>
+        <div className="status-banner error" role="alert" style={{ marginTop: 8 }}>
           <Icon name="triangle-exclamation" />
           <span>{photo.error}</span>
         </div>

@@ -87,7 +87,7 @@ export function DescribeScreen({
         rows={3}
       />
       {error && (
-        <div className="status-banner error">
+        <div className="status-banner error" role="alert">
           <Icon name="triangle-exclamation" />
           <span>{error}</span>
         </div>
