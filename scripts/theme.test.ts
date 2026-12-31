@@ -104,6 +104,16 @@ function makeEnv({ embedded = true }: { embedded?: boolean } = {}): Env {
   };
 }
 
+/** The shell's own call, as both shells inject it. Returns the shell's side. */
+const phone = (e: Env): ((theme: string | null, flavor: string | null) => void) => {
+  const subs: Array<(a: unknown) => void> = [];
+  (e.win as unknown as { __conjureos: Record<string, unknown> }).__conjureos.onAppearanceChange = (cb: (a: unknown) => void) => {
+    subs.push(cb);
+    return () => undefined;
+  };
+  return (theme, flavor) => subs.forEach((f) => f({ theme, flavor }));
+};
+
 const STORAGE_KEY = "conjureos.recipes.appearance";
 const stored = (e: Env): { flavor?: unknown } | null =>
   e.store[STORAGE_KEY] ? JSON.parse(e.store[STORAGE_KEY]!) : null;
@@ -165,6 +175,33 @@ const tests: Record<string, () => void> = {
     e.fromElsewhere("hal", "dark");
     ok(!("data-flavor" in e.attrs), "no flavor applied with no embedder to vouch for the sender");
     ok(e.attrs["data-theme"] === "spr", "palette is unaffected either way — it was never on the table");
+  },
+
+  // ConjureOS bug hunt d14: the phone app shows Recipes with no parent, so an
+  // open Recipes kept the old light or dark.
+  "in the phone app, an open Recipes follows light and dark, and Spring stays"() {
+    const e = makeEnv({ embedded: false });
+    e.inject("hal", "light");
+    const look = phone(e);
+    const t = createAppearance(e.win);
+    t.init();
+    ok(e.attrs["data-flavor"] === "light", "the look it opened in");
+    look("hal", "dark");
+    ok(e.attrs["data-flavor"] === "dark" && e.attrs["data-theme"] === "spr", "follows to dark, still Spring");
+    e.fromElsewhere("hal", "light");
+    ok(e.attrs["data-flavor"] === "dark", "a message from anyone is still refused there");
+  },
+
+  "in the phone app, a look chosen in Recipes still wins"() {
+    const e = makeEnv({ embedded: false });
+    e.inject("hal", "light");
+    const look = phone(e);
+    const t = createAppearance(e.win);
+    t.init();
+    t.setFlavor("light");
+    look("hal", "dark");
+    ok(e.attrs["data-flavor"] === "light", "the person's own choice stays on");
+    ok(t.resolve().osFlavor === "dark", "and what ConjureOS wears is known");
   },
 
   "the app subscribes on boot, in case the shell booted first"() {

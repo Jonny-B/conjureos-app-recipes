@@ -67,6 +67,7 @@ export interface Appearance {
 
 interface HostBridge {
   appearance?: { flavor?: unknown };
+  onAppearanceChange?: (cb: (a: { flavor?: unknown } | null) => void) => unknown;
 }
 
 /**
@@ -173,6 +174,12 @@ export function createAppearance(
     return next;
   };
 
+  const wear = (flavor: Flavor | null): void => {
+    if (flavor === state.osFlavor) return;
+    state.osFlavor = flavor;
+    apply();
+  };
+
   const onMessage = (ev: MessageEvent): void => {
     const data = ev.data as { type?: unknown; flavor?: unknown } | null;
     if (!data || data.type !== MSG) return;
@@ -184,10 +191,7 @@ export function createAppearance(
     const embedded = win.parent && win.parent !== win;
     if (!embedded) return;
     if (ev.source !== win.parent) return;
-    const flavor = asFlavor(data.flavor);
-    if (flavor === state.osFlavor) return;
-    state.osFlavor = flavor;
-    apply();
+    wear(asFlavor(data.flavor));
   };
 
   /**
@@ -215,6 +219,15 @@ export function createAppearance(
       readBoot();
       win.addEventListener("message", onMessage);
       win.addEventListener("storage", onStorage);
+      // The phone app shows Recipes with no parent, so the message above can
+      // never be the shell's there. The shell's own call works in both
+      // (ConjureOS bug hunt d14: an open Recipes kept the old light or dark).
+      try {
+        (win as unknown as { __conjureos?: HostBridge }).__conjureos
+          ?.onAppearanceChange?.((a) => wear(asFlavor(a?.flavor)));
+      } catch {
+        /* an older shell without it: the message alone, as before */
+      }
       // Announce ourselves, for the case where the shell booted before we did
       // and has no reason to broadcast again. Nothing listening means we simply
       // keep whatever the shim gave us.
